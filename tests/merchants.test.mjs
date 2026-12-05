@@ -6,6 +6,8 @@ import { claimDomain, verificationSteps } from "../server/src/v1/merchants.ts"
 import { memoryApiReviewStore } from "../server/src/v1/store.ts"
 
 const ADMIN = "boss@example.com"
+const PAY_TO = "0x5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed"
+const PROVIDER_WALLET = "0x1111111111111111111111111111111111111111"
 const PRICES = {
   "https://api.example.com/cheap": "10000",
   "https://api.example.com/also-cheap": "2500",
@@ -29,6 +31,8 @@ function setup() {
   const mails = []
   const txt = new Map()
   const files = new Map()
+  // USDC payments on Base the fake chain knows about.
+  const payments = []
   const app = createApp(null, {
     v1: {
       store,
@@ -50,7 +54,16 @@ function setup() {
               ],
             }
           : { live: true, status: 200, protocols: [], accepts: [] },
-      findPayments: async () => [],
+      findPayments: async ({ wallet, target, transaction, since }) =>
+        payments.filter(
+          (p) =>
+            p.wallet === wallet &&
+            p.payTo === target.payTo &&
+            p.asset === target.asset &&
+            p.paidAt >= since &&
+            (!transaction || p.transaction === transaction)
+        ),
+      seeding: { payTo: PAY_TO, runFeeUsd: 3 },
       sendCode: async (email, code, purpose = "signup") =>
         inbox.push({ email, code, purpose }),
       notify: async (subject, text) => notices.push({ subject, text }),
@@ -66,7 +79,24 @@ function setup() {
           : new Response("missing", { status: 404 }),
     },
   })
-  return { app, store, inbox, notices, mails, txt, files }
+  return { app, store, inbox, notices, mails, txt, files, payments }
+}
+
+let paymentCount = 0
+function pay(ctx, amountUsd, wallet = PROVIDER_WALLET, paidAt = new Date()) {
+  paymentCount += 1
+  const transaction = `0x${paymentCount.toString(16).padStart(64, "0")}`
+  ctx.payments.push({
+    wallet,
+    network: BASE,
+    asset: USDC_BASE,
+    payTo: PAY_TO,
+    reference: `${BASE}:${transaction}`,
+    transaction,
+    amount: BigInt(Math.round(amountUsd * 1e6)),
+    paidAt,
+  })
+  return transaction
 }
 
 async function signIn(
@@ -122,7 +152,7 @@ test("a merchant signs in with an emailed code worded for merchants", async () =
     await ctx.app.request("/v1/merchant/me", auth(token))
   ).json()
   assert.deepEqual(me.claims, [])
-  assert.equal(me.limits.seed_max_price_usd, 0.05)
+  assert.equal(me.limits.seed_max_price_usd, 1)
   assert.equal((await ctx.app.request("/v1/merchant/me")).status, 401)
 })
 
@@ -283,55 +313,140 @@ test("the leaderboard marks APIs their owner has verified", async () => {
   })
 })
 
-test("seeding is one click, done once, and emails the merchant and the team", async () => {
+test("seeding is quoted, paid in USDC on Base, then queued for the agent", async () => {
   const ctx = setup()
   const token = await signIn(ctx)
   await claimAndVerify(ctx, token)
-  const seed = () =>
+  const seed = (endpoints) =>
     ctx.app.request(
       "/v1/merchant/claims/api.example.com/seeding",
-      json({}, token)
+      json({ endpoints }, token)
     )
 
-  const ok = await seed()
-  assert.equal(ok.status, 201)
-  const request = await ok.json()
-  assert.deepEqual(request.endpoints, [])
-  assert.equal(ctx.notices.length, 1)
-  assert.match(ctx.notices[0].subject, /api.example.com/)
-  assert.match(ctx.notices[0].text, /No endpoints listed/)
-  assert.equal(ctx.mails.length, 1)
-  assert.equal(ctx.mails[0].to, "owner@example.com")
-  assert.match(ctx.mails[0].subject, /seeding request for api.example.com/)
-  // While it's open, sending again only changes the endpoints, so it needs some.
-  assert.equal((await seed()).status, 400)
+  // Paid seeding needs endpoints to price.
+  assert.equal((await seed([])).status, 400)
+  const quoted = await seed(["https://api.example.com/cheap"])
+  assert.equal(quoted.status, 201)
+  const request = await quoted.json()
+  assert.equal(request.status, "awaiting_payment")
+  // $3 for the run plus 3 calls at $0.01.
+  assert.equal(request.price_usd, 3.03)
+  assert.equal(request.payment.pay_to, PAY_TO)
+  assert.equal(request.payment.asset, "USDC")
+  assert.match(request.payment.terms, /paying for the run/)
+  // Nobody is emailed about a quote.
+  assert.equal(ctx.notices.length, 0)
+  assert.equal(ctx.mails.length, 0)
 
-  const me = await (
-    await ctx.app.request("/v1/merchant/me", auth(token))
+  // Changing the endpoints reprices the same request.
+  const changed = await (
+    await seed(["https://api.example.com/cheap", "https://api.example.com/also-cheap"])
   ).json()
-  assert.equal(me.claims[0].seeding_requests[0].status, "open")
+  assert.equal(changed.id, request.id)
+  assert.equal(changed.price_usd, 6.04)
+
+  const confirm = (body) =>
+    ctx.app.request(
+      `/v1/merchant/claims/api.example.com/seeding/${request.id}/pay`,
+      json(body, token)
+    )
+  assert.equal((await confirm({ wallet: "nope" })).status, 400)
+  // Nothing paid yet, then too little, then a payment from before the quote.
+  assert.equal((await confirm({ wallet: PROVIDER_WALLET })).status, 402)
+  pay(ctx, 3.03)
+  pay(ctx, 6.04, PROVIDER_WALLET, new Date(Date.now() - 86_400_000))
+  const short = await confirm({ wallet: PROVIDER_WALLET })
+  assert.equal(short.status, 402)
+  assert.match((await short.json()).error, /at least 6.04 USDC/)
+
+  const tx = pay(ctx, 6.04)
+  const paid = await confirm({ wallet: PROVIDER_WALLET, transaction: tx })
+  assert.equal(paid.status, 200)
+  const queued = await paid.json()
+  assert.equal(queued.status, "queued")
+  assert.equal(queued.payment_transaction, tx)
+  assert.equal(queued.payment, undefined)
+  assert.match(ctx.notices[0].subject, /Seeding paid: api.example.com/)
+  assert.equal(ctx.mails[0].to, "owner@example.com")
+  assert.match(ctx.mails[0].subject, /in the queue/)
+  assert.match(ctx.mails[0].text, /paying for the run/)
+  assert.match(ctx.mails[0].text, /seeded by 402reviews/)
+
+  // Confirming again changes nothing, and a paid run can't be changed.
+  assert.equal((await (await confirm({ wallet: PROVIDER_WALLET })).json()).status, "queued")
+  assert.equal((await seed(["https://api.example.com/cheap"])).status, 409)
+
+  // One payment pays for one run.
+  const store = ctx.store
+  await store.changeSeedingRequest(request.id, { status: "done" }, ["queued"])
+  const second = await (await seed(["https://api.example.com/cheap"])).json()
+  assert.notEqual(second.id, request.id)
+  await store.updateSeedingRequest(second.id, { priceUsd: 6.04 })
+  const reused = await ctx.app.request(
+    `/v1/merchant/claims/api.example.com/seeding/${second.id}/pay`,
+    json({ wallet: PROVIDER_WALLET, transaction: tx }, token)
+  )
+  assert.equal(reused.status, 402)
+
+  const me = await (await ctx.app.request("/v1/merchant/me", auth(token))).json()
+  assert.deepEqual(
+    me.claims[0].seeding_requests.map((r) => r.status),
+    ["awaiting_payment", "done"]
+  )
+  assert.equal(me.limits.seed_run_fee_usd, 3)
+  assert.equal(me.limits.seeding_open, true)
 
   const admin = await signIn(ctx, ADMIN, "admin")
-  const stats = await (
-    await ctx.app.request("/v1/admin/stats", auth(admin))
-  ).json()
+  const stats = await (await ctx.app.request("/v1/admin/stats", auth(admin))).json()
   assert.equal(stats.merchants.claims[0].domain, "api.example.com")
-  assert.equal(stats.merchants.seeding_requests[0].id, request.id)
-  const done = await ctx.app.request(
+  assert.equal(stats.merchants.seeding_requests.length, 2)
+  const retried = await ctx.app.request(
     `/v1/admin/seeding/${request.id}`,
-    json({ status: "seeded" }, admin)
+    json({ status: "queued" }, admin)
   )
-  assert.equal((await done.json()).status, "seeded")
+  assert.equal((await retried.json()).status, "queued")
   assert.equal(
-    (
-      await ctx.app.request(
-        `/v1/admin/seeding/${request.id}`,
-        json({ status: "seeded" })
-      )
-    ).status,
+    (await ctx.app.request(`/v1/admin/seeding/${request.id}`, json({ status: "queued" }))).status,
     401
   )
-  assert.equal((await seed()).status, 409)
+})
+
+test("paid seeding is off until a payout address is set, but older free requests stay", async () => {
+  const ctx = setup()
+  const token = await signIn(ctx)
+  await claimAndVerify(ctx, token)
+  // A request from before paid seeding.
+  await ctx.store.insertSeedingRequest({
+    id: "sr_old",
+    domain: "api.example.com",
+    email: "owner@example.com",
+    endpoints: [],
+    notes: null,
+    status: "open",
+    priceUsd: null,
+    payTo: null,
+    payerWallet: null,
+    paymentReference: null,
+    paymentTransaction: null,
+    paidAt: null,
+    sessionId: null,
+    startedAt: null,
+    finishedAt: null,
+    costUsd: null,
+    error: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+  const res = await ctx.app.request(
+    "/v1/merchant/claims/api.example.com/seeding",
+    json({ endpoints: ["https://api.example.com/cheap"] }, token)
+  )
+  assert.equal(res.status, 200)
+  const kept = await res.json()
+  assert.equal(kept.id, "sr_old")
+  assert.equal(kept.status, "open")
+  assert.equal(kept.price_usd, null)
+  assert.match(ctx.notices[0].subject, /Seeding request updated/)
 })
 
 test("listed endpoints must be cheap, paid and on the claimed domain", async () => {
@@ -351,7 +466,7 @@ test("listed endpoints must be cheap, paid and on the claimed domain", async () 
   assert.equal(refused.status, 400)
   const { endpoints } = await refused.json()
   assert.equal(endpoints[0].problem, null)
-  assert.match(endpoints[1].problem, /Costs \$1.25 a call/)
+  assert.match(endpoints[1].problem, /Costs \$1.25 a call. Seeding covers up to \$1 a call/)
   assert.match(endpoints[2].problem, /Not on api.example.com/)
   assert.match(
     (await (await seed(["https://api.example.com/unpaid"])).json()).endpoints[0]
@@ -362,7 +477,7 @@ test("listed endpoints must be cheap, paid and on the claimed domain", async () 
     Array.from({ length: 11 }, (_, i) => `https://api.example.com/e${i}`)
   )
   assert.equal(tooMany.status, 400)
-  assert.match((await tooMany.json()).error, /up to 10/)
+  assert.match((await tooMany.json()).error, /1 to 10 endpoints/)
 
   // Long notes are refused by name, not cut short or blamed on endpoints.
   const wordy = await seed(["https://api.example.com/cheap"], "x".repeat(2001))
@@ -375,12 +490,12 @@ test("listed endpoints must be cheap, paid and on the claimed domain", async () 
     "Try the search workflow. " + "é".repeat(1975)
   )
   assert.equal(ok.status, 201)
+  const okBody = await ok.json()
   assert.deepEqual(
-    (await ok.json()).endpoints.map((e) => e.price_usd),
+    okBody.endpoints.map((e) => e.price_usd),
     [0.01, 0.0025]
   )
-  assert.match(ctx.notices[0].text, /also-cheap \(\$0.0025 a call\)/)
-  assert.match(ctx.notices[0].text, /Try the search workflow/)
+  assert.match(okBody.notes, /Try the search workflow/)
 })
 
 test("signing out ends the merchant session", async () => {
@@ -479,7 +594,10 @@ test("the admin dashboard sees who signed up as a merchant and what they did", a
     "/v1/merchant/claims/api.example.com/profile",
     json({ name: "Example" }, token, "PUT")
   )
-  await ctx.app.request("/v1/merchant/claims/api.example.com/seeding", json({}, token))
+  await ctx.app.request(
+    "/v1/merchant/claims/api.example.com/seeding",
+    json({ endpoints: ["https://api.example.com/cheap"] }, token)
+  )
   await ctx.app.request("/v1/merchant/keys", json({}, token))
   // Someone who signs in and does nothing else still counts.
   await signIn(ctx, "lurker@example.com")
@@ -492,11 +610,12 @@ test("the admin dashboard sees who signed up as a merchant and what they did", a
   assert.equal(m.totals.merchants_last_7_days, 2)
   assert.equal(m.totals.verified, 1)
   assert.equal(m.totals.keys, 1)
-  assert.equal(m.totals.seeding_open, 1)
+  // A quote nobody has paid isn't open work.
+  assert.equal(m.totals.seeding_open, 0)
   assert.equal(m.daily.at(-1).signups, 2)
   assert.deepEqual(
     m.events.map((event) => event.kind).reverse(),
-    ["signed_in", "claimed", "verified", "profile_saved", "seeding_requested", "key_created", "signed_in"]
+    ["signed_in", "claimed", "verified", "profile_saved", "seeding_quoted", "key_created", "signed_in"]
   )
   assert.equal(m.events.find((event) => event.kind === "verified").detail, "dns")
   const owner = m.accounts.find((account) => account.email === "owner@example.com")
@@ -507,7 +626,7 @@ test("the admin dashboard sees who signed up as a merchant and what they did", a
   assert.equal(owner.actions, 6)
 })
 
-test("a verified API's paid endpoints are found from its spec, and an open request can change them", async () => {
+test("a verified API's paid endpoints are found from its spec, and an unpaid request can change them", async () => {
   const ctx = setup()
   const token = await signIn(ctx)
   await claimAndVerify(ctx, token)
@@ -545,7 +664,7 @@ test("a verified API's paid endpoints are found from its spec, and an open reque
     [
       ["/also-cheap", 0.0025, "live", null],
       ["/cheap", 0.01, "listed", null],
-      ["/pricey", 1.25, "listed", "Over $0.05"],
+      ["/pricey", 1.25, "listed", "Over $1.00"],
     ]
   )
   const cheap = found.endpoints.find((e) => e.path === "/cheap")
@@ -566,8 +685,7 @@ test("a verified API's paid endpoints are found from its spec, and an open reque
   const updated = await changed.json()
   assert.equal(updated.id, (await first.json()).id)
   assert.equal(updated.endpoints.length, 2)
-  assert.match(ctx.notices.at(-1).subject, /Seeding request updated: api.example.com/)
-  assert.match(ctx.notices.at(-1).text, /Total: \$0.013/)
+  assert.equal(updated.price_usd, 6.04)
   const events = await ctx.store.merchantEvents(10)
   assert.equal(events.filter((e) => e.kind === "seeding_updated").length, 1)
 })

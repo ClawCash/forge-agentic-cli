@@ -46,6 +46,7 @@ import { domainHealth, healthView } from "./health.ts"
 import { clientIp, rateLimiter } from "./limits.ts"
 import type { ReadProfile } from "./profiles.ts"
 import { providerRoutes } from "./provider.ts"
+import type { SeedingConfig } from "./seeding.ts"
 import { type WalletProof, walletProver } from "./proof.ts"
 import {
   outcomeValue,
@@ -272,6 +273,8 @@ export interface V1Deps {
   // Lets merchants sign in with Google.
   google?: { clientId: string; clientSecret: string } | null
   readTerms: ReadTerms
+  // Where providers pay for seeding runs, and what a run costs.
+  seeding?: SeedingConfig
   readAdvertised?: (url: string) => Promise<string[]>
   readProfile?: ReadProfile
   fetch?: typeof fetch
@@ -556,6 +559,8 @@ export function v1Routes(given: V1Deps) {
       google: deps.google,
       baseUrl: deps.baseUrl,
       findRefund,
+      findPayments: deps.findPayments,
+      seeding: deps.seeding,
       ...(deps.resolveTxt && { assertPublic: async () => {} }),
     })
   )

@@ -316,7 +316,9 @@ export function buildMerchantStats(input: MerchantInput, now = new Date()) {
       pending: input.claims.length - verified.length,
       connected_apps: live.filter((key) => key.name).length,
       keys: live.filter((key) => !key.name).length,
-      seeding_open: input.seeding.filter((request) => request.status === "open")
+      seeding_open: input.seeding.filter((request) =>
+        ["open", "queued", "running"].includes(request.status)
+      )
         .length,
     },
     daily: days.map((day) => ({ day, signups: signupsOn.get(day) ?? 0 })),
@@ -484,6 +486,9 @@ export function adminRoutes(deps: {
     const keys = (
       await Promise.all(emails.map((email) => deps.store.providerKeys(email)))
     ).flat()
+    const seedingResults = await deps.store.seedingResults(
+      seeding.map((request) => request.id)
+    )
     c.header("Cache-Control", "no-store")
     return c.json({
       admin_email: signedIn.email,
@@ -501,19 +506,28 @@ export function adminRoutes(deps: {
           created_at: claim.createdAt.toISOString(),
           verified_at: claim.verifiedAt?.toISOString() ?? null,
         })),
-        seeding_requests: seeding.map(seedingView),
+        seeding_requests: seeding.map((request) =>
+          seedingView(request, seedingResults)
+        ),
       },
     })
   })
 
-  // Marks a merchant's seeding request done or declined.
+  // Marks a merchant's seeding request. "queued" hands it to the seeding
+  // agent: a free pilot run of a request from before paid seeding, or a retry
+  // of a failed run.
   app.post("/seeding/:id", bodyLimit({ maxSize: 1024 }), async (c) => {
     if (!(await session(c))) return c.json({ error: "Sign in again" }, 401)
     const body = z
-      .object({ status: z.enum(["open", "seeded", "declined"]) })
+      .object({
+        status: z.enum(["open", "seeded", "declined", "queued", "failed"]),
+      })
       .safeParse(await c.req.json().catch(() => null))
     if (!body.success)
-      return c.json({ error: "status is open, seeded or declined" }, 400)
+      return c.json(
+        { error: "status is open, seeded, declined, queued or failed" },
+        400
+      )
     const updated = await deps.store.setSeedingStatus(
       c.req.param("id"),
       body.data.status

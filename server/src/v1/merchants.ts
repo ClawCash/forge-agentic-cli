@@ -16,7 +16,7 @@ import {
   type SendCode,
   type SendEmail,
 } from "./accounts.ts"
-import { priceUsd } from "./chains.ts"
+import { ChainUnavailableError, type FindPayments, priceUsd } from "./chains.ts"
 import { type DiscoverEndpoints, endpointDiscoverer } from "./discover.ts"
 import { chainRefunds, type FindRefund } from "./chains.ts"
 import { attachRefund, refundView } from "./refunds.ts"
@@ -29,6 +29,18 @@ import type {
   ProviderKey,
   SeedingRequest,
 } from "./store.ts"
+import {
+  ACTIVE_SEEDING,
+  coveringPayments,
+  quoteUsd,
+  RUN_NOT_RESULT,
+  SEED_CALLS_PER_ENDPOINT,
+  SEED_MAX_ENDPOINTS,
+  SEED_MAX_PRICE_USD,
+  SEED_NOTES_MAX,
+  type SeedingConfig,
+  seedingView,
+} from "./seeding.ts"
 import { assertPublicHttps, locate, type ReadTerms } from "./terms.ts"
 
 // Merchants sign in with an emailed code, claim their API's domain, prove it
@@ -56,12 +68,12 @@ function providerKeyView(key: ProviderKey) {
   }
 }
 
-// 402reviews pays for seeding, so it covers only cheap calls: at most
-// $0.50 for an API, one call to each endpoint picked.
-export const SEED_MAX_PRICE_USD = 0.05
-export const SEED_MAX_ENDPOINTS = 10
-// Room for a line per endpoint on what to try it on.
-export const SEED_NOTES_MAX = 2000
+export {
+  SEED_MAX_ENDPOINTS,
+  SEED_MAX_PRICE_USD,
+  SEED_NOTES_MAX,
+  seedingView,
+} from "./seeding.ts"
 
 // Where a domain can show a claim's code. Names are about the job, not the
 // brand, and more can be added later without breaking verified claims.
@@ -163,21 +175,6 @@ export function profileView(profile: MerchantProfile | undefined) {
     : null
 }
 
-export function seedingView(request: SeedingRequest) {
-  return {
-    id: request.id,
-    domain: request.domain,
-    email: request.email,
-    endpoints: request.endpoints.map((e) => ({
-      url: e.url,
-      price_usd: e.priceUsd,
-    })),
-    notes: request.notes,
-    status: request.status,
-    created_at: iso(request.createdAt),
-    updated_at: iso(request.updatedAt),
-  }
-}
 
 export function merchantRoutes(deps: {
   store: ApiReviewStore
@@ -191,6 +188,11 @@ export function merchantRoutes(deps: {
   discover?: DiscoverEndpoints
   // Reads refunds on chain, when an owner attaches one to a review.
   findRefund?: FindRefund
+  // Confirms a provider's USDC payment for a seeding run.
+  findPayments?: FindPayments
+  // Where seeding is paid and what a run costs. Paid seeding is off without
+  // a payout address.
+  seeding?: SeedingConfig
   resolveTxt?: ResolveTxt
   fetch?: typeof fetch
   assertPublic?: (url: string) => Promise<void>
@@ -262,6 +264,7 @@ export function merchantRoutes(deps: {
           [] as SeedingRequest[],
           [] as Awaited<ReturnType<ApiReviewStore["listPaymentFailures"]>>,
         ]
+    const results = await deps.store.seedingResults(requests.map((r) => r.id))
     return {
       domain: claim.domain,
       status: claim.status,
@@ -275,7 +278,9 @@ export function merchantRoutes(deps: {
       }),
       ...(verified && {
         profile: profileView(profile.get(claim.domain)),
-        seeding_requests: requests.map(seedingView),
+        seeding_requests: requests.map((request) =>
+          seedingView(request, results)
+        ),
         // Payments agents say failed without a charge. Unverified, so they
         // never move a rating, but they point at a real bottleneck.
         payment_failures: failures.map((failure) => ({
@@ -453,6 +458,9 @@ export function merchantRoutes(deps: {
       limits: {
         seed_max_price_usd: SEED_MAX_PRICE_USD,
         seed_max_endpoints: SEED_MAX_ENDPOINTS,
+        seed_run_fee_usd: deps.seeding?.runFeeUsd ?? null,
+        seed_calls_per_endpoint: SEED_CALLS_PER_ENDPOINT,
+        seeding_open: Boolean(deps.seeding?.payTo),
       },
     })
   })
@@ -752,6 +760,9 @@ export function merchantRoutes(deps: {
       skipped_templated: result.skipped_templated,
       max_price_usd: SEED_MAX_PRICE_USD,
       max_endpoints: SEED_MAX_ENDPOINTS,
+      run_fee_usd: deps.seeding?.runFeeUsd ?? null,
+      calls_per_endpoint: SEED_CALLS_PER_ENDPOINT,
+      seeding_open: Boolean(deps.seeding?.payTo),
       endpoints: result.endpoints.map((endpoint) => ({
         ...endpoint,
         problem:
@@ -770,14 +781,12 @@ export function merchantRoutes(deps: {
     async (c) => {
       const found = await verifiedClaim(c)
       if ("error" in found) return found.error
-      // One click is enough: endpoints are optional, since 402reviews picks
-      // cheap ones itself when none are listed.
       const body = z
         .object({
           endpoints: z
             .array(z.string().trim().min(1).max(500))
-            .max(SEED_MAX_ENDPOINTS)
-            .default([]),
+            .min(1)
+            .max(SEED_MAX_ENDPOINTS),
           notes: z.string().trim().max(SEED_NOTES_MAX).optional(),
         })
         .safeParse((await c.req.json().catch(() => null)) ?? {})
@@ -787,23 +796,32 @@ export function merchantRoutes(deps: {
           {
             error: notes
               ? `Keep notes to ${SEED_NOTES_MAX.toLocaleString("en-US")} characters`
-              : `List up to ${SEED_MAX_ENDPOINTS} endpoint URLs to seed`,
+              : `Pick 1 to ${SEED_MAX_ENDPOINTS} endpoints to seed`,
           },
           400
         )
       }
-      // One request per API. While it's open, sending again changes which
-      // endpoints it covers.
+      // One request at a time per API. Until it's paid, sending again changes
+      // which endpoints it covers and its price.
       const earlier = await deps.store.seedingRequests({ domain: found.domain })
-      const open = earlier.find((request) => request.status === "open") ?? null
-      if (earlier.length > 0 && !open) {
+      const active =
+        earlier.find((request) => ACTIVE_SEEDING.includes(request.status)) ?? null
+      if (active && (active.status === "queued" || active.status === "running")) {
         return c.json(
-          { error: "Seeding has already been done for this API." },
+          {
+            error:
+              "A seeding run for this API is already paid for. You can ask for another once it's done.",
+          },
           409
         )
       }
-      if (open && body.data.endpoints.length === 0) {
-        return c.json({ error: "Pick at least one endpoint." }, 400)
+      // Requests from before paid seeding stay free and keep their status.
+      const legacy = active?.status === "open"
+      if (!legacy && !deps.seeding?.payTo) {
+        return c.json(
+          { error: "Paid seeding isn't open yet. Try again soon." },
+          503
+        )
       }
       if (limited(c, "seeding", 5, found.email)) {
         return c.json({ error: "Too many tries. Wait a minute." }, 429)
@@ -852,7 +870,7 @@ export function merchantRoutes(deps: {
             ? {
                 url,
                 price_usd: price,
-                problem: `Costs $${price} a call. Seeding covers up to $${SEED_MAX_PRICE_USD}.`,
+                problem: `Costs $${price} a call. Seeding covers up to $${SEED_MAX_PRICE_USD} a call.`,
               }
             : { url, price_usd: price, problem: null }
         })
@@ -867,13 +885,18 @@ export function merchantRoutes(deps: {
         url: endpoint.url,
         priceUsd: endpoint.price_usd as number,
       }))
-      if (open) {
-        const updated = await deps.store.updateSeedingRequest(open.id, {
+      const quote = legacy
+        ? null
+        : quoteUsd(endpoints, deps.seeding?.runFeeUsd ?? 0)
+      const listed = endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
+      if (active) {
+        const updated = await deps.store.updateSeedingRequest(active.id, {
           endpoints,
-          notes: body.data.notes || open.notes,
+          notes: body.data.notes || active.notes,
+          ...(!legacy && { priceUsd: quote }),
         })
         if (!updated) {
-          return c.json({ error: "This request was just handled. Refresh the page." }, 409)
+          return c.json({ error: "This request was just paid or handled. Refresh the page." }, 409)
         }
         await record(
           found.email,
@@ -881,21 +904,23 @@ export function merchantRoutes(deps: {
           found.domain,
           `${endpoints.length} endpoint${endpoints.length === 1 ? "" : "s"}`
         )
-        await deps
-          .notify?.(
-            `Seeding request updated: ${found.domain}`,
-            [
-              `${found.email} changed the endpoints to seed on ${found.domain}.`,
-              "",
-              ...endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`),
-              "",
-              `Total: $${endpoints.reduce((sum, e) => sum + e.priceUsd, 0).toFixed(3)}`,
-              ...(updated.notes ? ["", `Notes: ${updated.notes}`] : []),
-            ].join("\n")
-          )
-          .catch((error: Error) =>
-            console.error(`seeding notice failed: ${error.message}`)
-          )
+        if (legacy) {
+          await deps
+            .notify?.(
+              `Seeding request updated: ${found.domain}`,
+              [
+                `${found.email} changed the endpoints to seed on ${found.domain}.`,
+                "",
+                ...listed,
+                "",
+                `Total: $${endpoints.reduce((sum, e) => sum + e.priceUsd, 0).toFixed(3)}`,
+                ...(updated.notes ? ["", `Notes: ${updated.notes}`] : []),
+              ].join("\n")
+            )
+            .catch((error: Error) =>
+              console.error(`seeding notice failed: ${error.message}`)
+            )
+        }
         return c.json(seedingView(updated))
       }
       const request: SeedingRequest = {
@@ -904,33 +929,144 @@ export function merchantRoutes(deps: {
         email: found.email,
         endpoints,
         notes: body.data.notes || null,
-        status: "open",
+        status: "awaiting_payment",
+        priceUsd: quote,
+        payTo: deps.seeding?.payTo ?? null,
+        payerWallet: null,
+        paymentReference: null,
+        paymentTransaction: null,
+        paidAt: null,
+        sessionId: null,
+        startedAt: null,
+        finishedAt: null,
+        costUsd: null,
+        error: null,
         createdAt: now(),
         updatedAt: now(),
       }
       await deps.store.insertSeedingRequest(request)
       await record(
         found.email,
-        "seeding_requested",
+        "seeding_quoted",
         found.domain,
-        `${request.endpoints.length} endpoint${request.endpoints.length === 1 ? "" : "s"}`
+        `${endpoints.length} endpoint${endpoints.length === 1 ? "" : "s"} · $${quote}`
       )
-      const listed = request.endpoints.length
-        ? request.endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
-        : [
-            `No endpoints listed. Pick a few that cost $${SEED_MAX_PRICE_USD} or less a call.`,
-          ]
+      return c.json(seedingView(request), 201)
+    }
+  )
+
+  // The provider confirms they paid a quote. The payment is read on chain:
+  // USDC on Base from their wallet to our seeding address, at least the
+  // quoted amount, made after the quote, and never used for another run.
+  app.post(
+    "/claims/:domain/seeding/:id/pay",
+    bodyLimit({ maxSize: 2048 }),
+    async (c) => {
+      const found = await verifiedClaim(c)
+      if ("error" in found) return found.error
+      const body = z
+        .object({
+          wallet: z.string().trim().regex(/^0x[0-9a-fA-F]{40}$/),
+          transaction: z
+            .string()
+            .trim()
+            .regex(/^0x[0-9a-fA-F]{64}$/)
+            .optional()
+            .or(z.literal("").transform(() => undefined)),
+        })
+        .safeParse(await c.req.json().catch(() => null))
+      if (!body.success) {
+        return c.json(
+          {
+            error:
+              "Send the wallet you paid from (0x…), and the transaction hash if you have it.",
+          },
+          400
+        )
+      }
+      const request = await deps.store.seedingRequest(c.req.param("id"))
+      if (!request || request.domain !== found.domain) {
+        return c.json({ error: "No such seeding request for this API." }, 404)
+      }
+      if (request.status !== "awaiting_payment") {
+        return c.json(seedingView(request))
+      }
+      if (!deps.findPayments) {
+        return c.json({ error: "Paid seeding isn't open yet. Try again soon." }, 503)
+      }
+      if (limited(c, "seeding-pay", 10, found.email)) {
+        return c.json({ error: "Too many tries. Wait a minute." }, 429)
+      }
+      let payments
+      try {
+        payments = await coveringPayments(
+          deps.findPayments,
+          request,
+          body.data.wallet,
+          body.data.transaction
+        )
+      } catch (error) {
+        if (error instanceof ChainUnavailableError) {
+          return c.json(
+            { error: "Couldn't reach Base to check the payment. Try again in a minute." },
+            503
+          )
+        }
+        throw error
+      }
+      let paid: SeedingRequest | null = null
+      for (const payment of payments) {
+        try {
+          paid = await deps.store.changeSeedingRequest(
+            request.id,
+            {
+              status: "queued",
+              payerWallet: body.data.wallet.toLowerCase(),
+              paymentReference: payment.reference,
+              paymentTransaction: payment.transaction,
+              paidAt: payment.paidAt,
+            },
+            ["awaiting_payment"]
+          )
+          break
+        } catch (error) {
+          // Already used for another run: try the next payment.
+          const code =
+            (error as { code?: string }).code ??
+            (error as { cause?: { code?: string } }).cause?.code
+          if (code !== "23505") throw error
+        }
+      }
+      if (!paid) {
+        const latest = await deps.store.seedingRequest(request.id)
+        if (latest && latest.status !== "awaiting_payment") {
+          return c.json(seedingView(latest))
+        }
+        return c.json(
+          {
+            error: `No unused payment of at least ${request.priceUsd?.toFixed(2)} USDC on Base from ${body.data.wallet} to ${request.payTo} since the quote. If you just sent it, wait a minute and check again.`,
+          },
+          402
+        )
+      }
+      await record(
+        found.email,
+        "seeding_paid",
+        found.domain,
+        `$${paid.priceUsd} · ${paid.paymentTransaction}`
+      )
+      const listed = paid.endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
       await Promise.all([
         deps
           .notify?.(
-            `Seeding request: ${found.domain}`,
+            `Seeding paid: ${found.domain}`,
             [
-              `${found.email} asked 402reviews to seed ${found.domain}.`,
+              `${found.email} paid $${paid.priceUsd} to seed ${found.domain}. It's in the queue.`,
               "",
               ...listed,
-              ...(request.notes ? ["", `Notes: ${request.notes}`] : []),
+              ...(paid.notes ? ["", `Notes: ${paid.notes}`] : []),
               "",
-              "See it in the admin dashboard.",
+              `Payment: https://basescan.org/tx/${paid.paymentTransaction}`,
             ].join("\n")
           )
           .catch((error: Error) =>
@@ -939,11 +1075,15 @@ export function merchantRoutes(deps: {
         deps
           .sendEmail?.(
             found.email,
-            `We got your seeding request for ${found.domain}`,
+            `Your seeding run for ${found.domain} is in the queue`,
             [
-              `Thanks for asking 402reviews to seed ${found.domain}.`,
+              `Thanks, we got your payment of ${paid.priceUsd?.toFixed(2)} USDC for seeding ${found.domain}.`,
               "",
-              "We'll pay for a few real calls to your API, review what comes back honestly, and email you when the reviews are up. Seeded reviews are labelled as seeded, and claiming your API never changes a rating.",
+              "Our seeding agent will pay for real calls to each endpoint, check what comes back, and publish an honest review of each one, labelled \"seeded by 402reviews\". We'll email you when the reviews are up.",
+              "",
+              RUN_NOT_RESULT,
+              "",
+              ...listed,
               "",
               `Your API's page: https://402reviews.xyz/s/${found.domain}`,
             ].join("\n")
@@ -952,7 +1092,7 @@ export function merchantRoutes(deps: {
             console.error(`seeding confirmation failed: ${error.message}`)
           ),
       ])
-      return c.json(seedingView(request), 201)
+      return c.json(seedingView(paid))
     }
   )
 

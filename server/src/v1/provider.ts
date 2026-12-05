@@ -428,7 +428,10 @@ export function providerRoutes(deps: {
 
   app.get("/seeding", async (c) => {
     const requests = await deps.store.seedingRequests({ email: c.get("email") })
-    return c.json({ requests: requests.map(seedingView) })
+    const results = await deps.store.seedingResults(requests.map((r) => r.id))
+    return c.json({
+      requests: requests.map((request) => seedingView(request, results)),
+    })
   })
 
   return app

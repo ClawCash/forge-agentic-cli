@@ -345,8 +345,9 @@ export const merchantProfiles = pgTable("merchant_profiles", {
     .defaultNow(),
 })
 
-// A verified merchant asking 402reviews to seed reviews of a few cheap
-// endpoints, paid by 402reviews.
+// A verified merchant asking 402reviews to seed reviews of their endpoints.
+// The provider pays for the run in USDC, never for a result: whatever the
+// seeding agent finds gets published.
 export const seedingRequests = pgTable(
   "seeding_requests",
   {
@@ -357,8 +358,23 @@ export const seedingRequests = pgTable(
       .$type<{ url: string; priceUsd: number }[]>()
       .notNull(),
     notes: text("notes"),
-    // open → seeded | declined
+    // Paid runs: awaiting_payment → queued → running → done | failed.
+    // Requests from before paid seeding: open → seeded | declined.
     status: text("status").notNull().default("open"),
+    // The quote, in dollars, and where it is paid: USDC on Base to payTo.
+    priceUsd: doublePrecision("price_usd"),
+    payTo: text("pay_to"),
+    // The settled payment that queued the run. One payment pays for one run.
+    payerWallet: text("payer_wallet"),
+    paymentReference: text("payment_reference").unique(),
+    paymentTransaction: text("payment_transaction"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    // The seeding agent's session and what it cost at list price.
+    sessionId: text("session_id"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    costUsd: doublePrecision("cost_usd"),
+    error: text("error"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -366,7 +382,55 @@ export const seedingRequests = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("seeding_requests_domain_idx").on(table.domain)]
+  (table) => [
+    index("seeding_requests_domain_idx").on(table.domain),
+    index("seeding_requests_status_idx").on(table.status),
+  ]
+)
+
+// Every paid call the seeding agent made, as our server saw it. A seeded
+// review's receipt fields come from here, not from the agent.
+export const seedingCalls = pgTable(
+  "seeding_calls",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    url: text("url").notNull(),
+    method: text("method").notNull(),
+    status: integer("status"),
+    contentType: text("content_type"),
+    bytes: integer("bytes"),
+    outputHash: text("output_hash"),
+    latencyMs: integer("latency_ms"),
+    network: text("network"),
+    transaction: text("transaction"),
+    priceUsd: doublePrecision("price_usd"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("seeding_calls_request_idx").on(table.requestId)]
+)
+
+// What happened to each endpoint in a run: a published review, or why not.
+export const seedingResults = pgTable(
+  "seeding_results",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    url: text("url").notNull(),
+    // reviewed | failed | not_run
+    outcome: text("outcome").notNull(),
+    reviewId: text("review_id"),
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("seeding_results_endpoint_idx").on(table.requestId, table.url),
+  ]
 )
 
 // One row per API request. No request or response content.

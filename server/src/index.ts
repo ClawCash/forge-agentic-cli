@@ -16,6 +16,8 @@ import {
   resendSender,
 } from "./v1/accounts.ts"
 import { chainFinder, chainRefunds } from "./v1/chains.ts"
+import { seedingConfig } from "./v1/seeding.ts"
+import { seedingFromEnv } from "./seeding/index.ts"
 import { parseAdminEmails } from "./v1/admin.ts"
 import { mcpRoutes } from "./v1/mcp.ts"
 import { DEFAULT_APP_URL, oauthRoutes } from "./v1/oauth.ts"
@@ -155,6 +157,7 @@ if (isMain && process.env.FORWARD_TO) {
     baseRpcUrl: env.BASE_RPC_URL,
     findPayments: chainFinder(env),
     findRefund: chainRefunds(env),
+    seeding: seedingConfig(env),
     sendCode: resendSender(env),
     adminEmails: parseAdminEmails(env.ADMIN_EMAILS),
     notify: resendNotifier(env, parseAdminEmails(env.ADMIN_EMAILS)),
@@ -203,6 +206,13 @@ if (isMain && process.env.FORWARD_TO) {
     store: v1.store,
     readTerms: termsReader(undefined, undefined, { specs: false }),
   }).start()
+  seedingFromEnv(env, {
+    store: v1.store,
+    readTerms: v1.readTerms,
+    baseUrl: v1.baseUrl,
+    notify: v1.notify,
+    sendEmail: v1.sendEmail,
+  })?.start()
   serve({ fetch: app.fetch, port })
   console.log(`server listening on http://localhost:${port} (${v1.baseUrl})`)
 }

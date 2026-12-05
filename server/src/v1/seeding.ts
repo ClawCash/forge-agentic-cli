@@ -1,0 +1,138 @@
+import {
+  BASE,
+  type FindPayments,
+  type FoundPayment,
+  USDC_BASE,
+} from "./chains.ts"
+import type { SeedingRequest, SeedingResult } from "./store.ts"
+
+// Paid seeding. A verified provider picks endpoints, pays a quote in USDC on
+// Base, and 402reviews' seeding agent pays for real calls to each one and
+// reviews what came back. The provider pays for the run, never for a result:
+// every review is published, good or bad, labelled "seeded by 402reviews".
+
+// The provider covers the call fees, so pricier endpoints can be seeded too.
+export const SEED_MAX_PRICE_USD = 1
+export const SEED_MAX_ENDPOINTS = 10
+// Room for a line per endpoint on what to try it on.
+export const SEED_NOTES_MAX = 2000
+// The agent may call each endpoint up to this many times, and the quote
+// covers all of them.
+export const SEED_CALLS_PER_ENDPOINT = 3
+export const DEFAULT_RUN_FEE_USD = 3
+
+// A request in one of these blocks a new one for the same API.
+export const ACTIVE_SEEDING = ["open", "awaiting_payment", "queued", "running"]
+
+export const RUN_NOT_RESULT =
+  "You're paying for the run. We publish whatever we find, good or bad. Results aren't guaranteed."
+
+export interface SeedingConfig {
+  // Where providers send USDC on Base. Paid seeding is off without it.
+  payTo: string | null
+  runFeeUsd: number
+}
+
+export function seedingConfig(
+  env: Record<string, string | undefined> = process.env
+): SeedingConfig {
+  const payTo = env.SEED_PAY_TO?.trim() ?? ""
+  const fee = Number(env.SEED_RUN_FEE_USD)
+  return {
+    payTo: /^0x[0-9a-fA-F]{40}$/.test(payTo) ? payTo : null,
+    runFeeUsd: Number.isFinite(fee) && fee > 0 ? fee : DEFAULT_RUN_FEE_USD,
+  }
+}
+
+// The run fee for each endpoint plus every call the agent may make, rounded
+// up to the cent.
+export function quoteUsd(
+  endpoints: { priceUsd: number }[],
+  runFeeUsd: number
+): number {
+  const total = endpoints.reduce(
+    (sum, endpoint) =>
+      sum + runFeeUsd + SEED_CALLS_PER_ENDPOINT * endpoint.priceUsd,
+    0
+  )
+  return Math.ceil(Math.round(total * 1e6) / 1e4) / 100
+}
+
+// USDC has 6 decimals.
+export const usdcAtomic = (usd: number) => BigInt(Math.round(usd * 1e6))
+
+export function seedingTarget(payTo: string) {
+  return { network: BASE, asset: USDC_BASE, payTo }
+}
+
+const iso = (date: Date | null | undefined) =>
+  date ? date.toISOString() : null
+
+export function seedingView(
+  request: SeedingRequest,
+  results: SeedingResult[] = []
+) {
+  const unpaid =
+    request.status === "awaiting_payment" &&
+    request.payTo !== null &&
+    request.priceUsd !== null
+  return {
+    id: request.id,
+    domain: request.domain,
+    email: request.email,
+    endpoints: request.endpoints.map((e) => ({
+      url: e.url,
+      price_usd: e.priceUsd,
+    })),
+    notes: request.notes,
+    status: request.status,
+    price_usd: request.priceUsd ?? null,
+    ...(unpaid && {
+      payment: {
+        network: "Base",
+        chain: BASE,
+        asset: "USDC",
+        asset_address: USDC_BASE,
+        pay_to: request.payTo,
+        amount_usd: request.priceUsd,
+        how: `Send ${(request.priceUsd as number).toFixed(2)} USDC on Base to ${request.payTo}, then confirm with the wallet you paid from.`,
+        terms: RUN_NOT_RESULT,
+      },
+    }),
+    paid_at: iso(request.paidAt),
+    payment_transaction: request.paymentTransaction ?? null,
+    started_at: iso(request.startedAt),
+    finished_at: iso(request.finishedAt),
+    results: results
+      .filter((result) => result.requestId === request.id)
+      .map((result) => ({
+        url: result.url,
+        outcome: result.outcome,
+        review_id: result.reviewId,
+        detail: result.detail,
+      })),
+    created_at: iso(request.createdAt),
+    updated_at: iso(request.updatedAt),
+  }
+}
+
+// The payments from `wallet` that cover the quote, newest first. Only
+// payments made after the quote count.
+export async function coveringPayments(
+  findPayments: FindPayments,
+  request: SeedingRequest,
+  wallet: string,
+  transaction?: string
+): Promise<FoundPayment[]> {
+  if (!request.payTo || request.priceUsd === null) return []
+  const found = await findPayments({
+    wallet,
+    target: seedingTarget(request.payTo),
+    transaction,
+    since: request.createdAt,
+  })
+  const due = usdcAtomic(request.priceUsd)
+  return found
+    .filter((payment) => payment.amount >= due)
+    .sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime())
+}

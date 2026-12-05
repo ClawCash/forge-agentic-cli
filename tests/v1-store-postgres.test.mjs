@@ -405,6 +405,95 @@ test(
         null
       )
       assert.equal(await store.setSeedingStatus("nope", "seeded"), null)
+
+      // Paid seeding: quote, payment, queue, calls and results.
+      const paidRun = (id, at) => ({
+        id,
+        domain: "api.example.com",
+        email: "owner@example.com",
+        endpoints: [{ url: "https://api.example.com/x", priceUsd: 0.01 }],
+        notes: null,
+        status: "awaiting_payment",
+        priceUsd: 3.03,
+        payTo: "0x5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed",
+        createdAt: at,
+        updatedAt: at,
+      })
+      await store.insertSeedingRequest(paidRun("sr_2", new Date(Date.now() - 2000)))
+      await store.insertSeedingRequest(paidRun("sr_3", new Date(Date.now() - 1000)))
+      assert.equal((await store.seedingRequest("sr_2")).priceUsd, 3.03)
+      assert.equal(
+        (await store.updateSeedingRequest("sr_2", { priceUsd: 6.04 })).priceUsd,
+        6.04
+      )
+      const pay = (id, reference, paidAt) =>
+        store.changeSeedingRequest(
+          id,
+          { status: "queued", paymentReference: reference, paidAt },
+          ["awaiting_payment"]
+        )
+      assert.equal((await pay("sr_3", "eip155:8453:0xa", new Date(Date.now() - 500))).status, "queued")
+      // One payment pays for one run.
+      await assert.rejects(pay("sr_2", "eip155:8453:0xa", new Date()))
+      assert.equal((await pay("sr_2", "eip155:8453:0xb", new Date())).status, "queued")
+      // Paying twice doesn't move it again.
+      assert.equal(await pay("sr_2", "eip155:8453:0xc", new Date()), null)
+      assert.equal((await store.seedingRequests({ status: "queued" })).length, 2)
+      // The queue takes the earliest payment first, once.
+      const [first, second] = await Promise.all([
+        store.claimNextSeeding(new Date()),
+        store.claimNextSeeding(new Date()),
+      ])
+      assert.deepEqual([first?.id, second?.id].sort(), ["sr_2", "sr_3"])
+      assert.equal(await store.claimNextSeeding(new Date()), null)
+      assert.equal((await store.seedingRequest("sr_3")).status, "running")
+
+      await store.insertSeedingCall({
+        id: "sc_1",
+        requestId: "sr_3",
+        url: "https://api.example.com/x",
+        method: "GET",
+        status: 200,
+        contentType: "application/json",
+        bytes: 12,
+        outputHash: "sha256:00",
+        latencyMs: 40,
+        network: "eip155:8453",
+        transaction: "0xpaid",
+        priceUsd: 0.01,
+        error: null,
+      })
+      await store.insertSeedingCall({
+        id: "sc_2",
+        requestId: "sr_3",
+        url: "https://api.example.com/x",
+        method: "GET",
+        status: null,
+        contentType: null,
+        bytes: null,
+        outputHash: null,
+        latencyMs: 5,
+        network: "eip155:8453",
+        transaction: null,
+        priceUsd: null,
+        error: "timeout",
+      })
+      assert.deepEqual((await store.seedingCalls("sr_3")).map((c) => c.id), ["sc_1", "sc_2"])
+      assert.equal(await store.seedingSpendSince(new Date(Date.now() - 60_000)), 0.01)
+      assert.equal(await store.seedingSpendSince(new Date(Date.now() + 60_000)), 0)
+
+      const result = { id: "sres_1", requestId: "sr_3", url: "https://api.example.com/x", outcome: "failed", reviewId: null, detail: "endpoint_down: 502" }
+      await store.saveSeedingResult(result)
+      await store.saveSeedingResult({ ...result, id: "sres_2", outcome: "reviewed", reviewId: "rev_9", detail: null })
+      assert.deepEqual(
+        (await store.seedingResults(["sr_3"])).map((r) => [r.outcome, r.reviewId]),
+        [["reviewed", "rev_9"]]
+      )
+      assert.deepEqual(await store.seedingResults([]), [])
+      assert.equal(
+        (await store.changeSeedingRequest("sr_3", { status: "done", costUsd: 1.23, finishedAt: new Date() }, ["running"])).costUsd,
+        1.23
+      )
       assert.equal((await store.listBySubdomains(["enrich.dev"])).length, 0)
       await store.insert({
         ...review,

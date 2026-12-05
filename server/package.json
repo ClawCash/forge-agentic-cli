@@ -4,10 +4,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@hono/node-server": "^1.19.6",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@x402/core": "2.30.0",
+    "@x402/evm": "2.30.0",
     "@x402/extensions": "2.30.0",
+    "@x402/fetch": "2.30.0",
     "@x402/hono": "2.30.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.11.4",

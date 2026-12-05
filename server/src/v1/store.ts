@@ -1,5 +1,6 @@
 import {
   and,
+  asc,
   desc,
   eq,
   gte,
@@ -32,7 +33,9 @@ import {
   providerKeys,
   reviewRefunds,
   reviewUpdates,
+  seedingCalls,
   seedingRequests,
+  seedingResults,
   serviceProfiles,
   usageEvents,
   usedProofs,
@@ -133,6 +136,8 @@ export type MerchantSession = typeof merchantSessions.$inferSelect
 export type MerchantClaim = typeof merchantClaims.$inferSelect
 export type MerchantProfile = typeof merchantProfiles.$inferSelect
 export type SeedingRequest = typeof seedingRequests.$inferSelect
+export type SeedingCall = typeof seedingCalls.$inferSelect
+export type SeedingResult = typeof seedingResults.$inferSelect
 export type ProviderKey = typeof providerKeys.$inferSelect
 export type MerchantEvent = typeof merchantEvents.$inferSelect
 export type OauthClient = typeof oauthClients.$inferSelect
@@ -241,13 +246,31 @@ export interface ApiReviewStore {
   seedingRequests(filter?: {
     email?: string
     domain?: string
+    status?: string
   }): Promise<SeedingRequest[]>
+  seedingRequest(id: string): Promise<SeedingRequest | null>
   setSeedingStatus(id: string, status: string): Promise<SeedingRequest | null>
-  // A provider changing which endpoints an open request covers.
+  // A provider changing which endpoints an unpaid request covers.
   updateSeedingRequest(
     id: string,
-    change: Pick<SeedingRequest, "endpoints" | "notes">
+    change: Partial<Pick<SeedingRequest, "endpoints" | "notes" | "priceUsd">>
   ): Promise<SeedingRequest | null>
+  // Changes a request only while its status is one of `from`, so two writers
+  // can't both move it. Returns null when it had already moved on.
+  changeSeedingRequest(
+    id: string,
+    change: Partial<Omit<SeedingRequest, "id" | "createdAt">>,
+    from: string[]
+  ): Promise<SeedingRequest | null>
+  // Takes the oldest paid request off the queue and marks it running.
+  claimNextSeeding(now: Date): Promise<SeedingRequest | null>
+  insertSeedingCall(call: Omit<SeedingCall, "createdAt">): Promise<void>
+  seedingCalls(requestId: string): Promise<SeedingCall[]>
+  // What the seeding wallet paid for calls since a time, in dollars.
+  seedingSpendSince(since: Date): Promise<number>
+  // One result per endpoint and run; saving again replaces it.
+  saveSeedingResult(result: Omit<SeedingResult, "createdAt">): Promise<void>
+  seedingResults(requestIds: string[]): Promise<SeedingResult[]>
   getProfiles(domains: string[]): Promise<Map<string, ServiceProfile>>
   saveProfile(profile: ServiceProfile): Promise<void>
   savePending(pending: PendingReview): Promise<void>
@@ -728,11 +751,82 @@ export async function postgresApiReviewStore(
             filter.email ? eq(seedingRequests.email, filter.email) : undefined,
             filter.domain
               ? eq(seedingRequests.domain, filter.domain)
+              : undefined,
+            filter.status
+              ? eq(seedingRequests.status, filter.status)
               : undefined
           )
         )
         .orderBy(desc(seedingRequests.createdAt))
         .limit(500),
+    async seedingRequest(id) {
+      const [row] = await db
+        .select()
+        .from(seedingRequests)
+        .where(eq(seedingRequests.id, id))
+      return row ?? null
+    },
+    async changeSeedingRequest(id, change, from) {
+      const [row] = await db
+        .update(seedingRequests)
+        .set({ ...change, updatedAt: new Date() })
+        .where(
+          and(eq(seedingRequests.id, id), inArray(seedingRequests.status, from))
+        )
+        .returning()
+      return row ?? null
+    },
+    async claimNextSeeding(now) {
+      const [row] = await db
+        .update(seedingRequests)
+        .set({ status: "running", startedAt: now, updatedAt: now })
+        .where(
+          eq(
+            seedingRequests.id,
+            sql`(select id from seeding_requests where status = 'queued' order by paid_at asc nulls last, created_at asc limit 1 for update skip locked)`
+          )
+        )
+        .returning()
+      return row ?? null
+    },
+    async insertSeedingCall(call) {
+      await db.insert(seedingCalls).values(call)
+    },
+    seedingCalls: (requestId) =>
+      db
+        .select()
+        .from(seedingCalls)
+        .where(eq(seedingCalls.requestId, requestId))
+        .orderBy(asc(seedingCalls.createdAt)),
+    async seedingSpendSince(since) {
+      const [row] = await db
+        .select({
+          total: sql<number>`coalesce(sum(${seedingCalls.priceUsd}), 0)::float8`,
+        })
+        .from(seedingCalls)
+        .where(gte(seedingCalls.createdAt, since))
+      return Number(row?.total ?? 0)
+    },
+    async saveSeedingResult(result) {
+      await db
+        .insert(seedingResults)
+        .values(result)
+        .onConflictDoUpdate({
+          target: [seedingResults.requestId, seedingResults.url],
+          set: {
+            outcome: result.outcome,
+            reviewId: result.reviewId,
+            detail: result.detail,
+          },
+        })
+    },
+    seedingResults: async (requestIds) =>
+      requestIds.length === 0
+        ? []
+        : db
+            .select()
+            .from(seedingResults)
+            .where(inArray(seedingResults.requestId, requestIds)),
     async setSeedingStatus(id, status) {
       const [row] = await db
         .update(seedingRequests)
@@ -745,7 +839,12 @@ export async function postgresApiReviewStore(
       const [row] = await db
         .update(seedingRequests)
         .set({ ...change, updatedAt: new Date() })
-        .where(and(eq(seedingRequests.id, id), eq(seedingRequests.status, "open")))
+        .where(
+          and(
+            eq(seedingRequests.id, id),
+            inArray(seedingRequests.status, ["open", "awaiting_payment"])
+          )
+        )
         .returning()
       return row ?? null
     },
@@ -790,6 +889,8 @@ export function memoryApiReviewStore(): ApiReviewStore {
   const claims = new Map<string, MerchantClaim>()
   const merchantPages = new Map<string, MerchantProfile>()
   const seeding: SeedingRequest[] = []
+  const seedingCallRows: SeedingCall[] = []
+  const seedingResultRows: SeedingResult[] = []
   const profiles = new Map<string, ServiceProfile>()
   const pending = new Map<string, PendingReview>()
   const health = new Map<string, EndpointHealth>()
@@ -1090,9 +1191,58 @@ export function memoryApiReviewStore(): ApiReviewStore {
         .filter(
           (request) =>
             (!filter.email || request.email === filter.email) &&
-            (!filter.domain || request.domain === filter.domain)
+            (!filter.domain || request.domain === filter.domain) &&
+            (!filter.status || request.status === filter.status)
         )
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    seedingRequest: async (id) => seeding.find((row) => row.id === id) ?? null,
+    async changeSeedingRequest(id, change, from) {
+      const request = seeding.find(
+        (row) => row.id === id && from.includes(row.status)
+      )
+      if (!request) return null
+      if (
+        change.paymentReference &&
+        seeding.some(
+          (row) => row !== request && row.paymentReference === change.paymentReference
+        )
+      ) {
+        throw Object.assign(new Error("payment already used"), { code: "23505" })
+      }
+      Object.assign(request, change, { updatedAt: new Date() })
+      return request
+    },
+    async claimNextSeeding(now) {
+      const next = seeding
+        .filter((row) => row.status === "queued")
+        .sort(
+          (a, b) =>
+            (a.paidAt?.getTime() ?? Infinity) - (b.paidAt?.getTime() ?? Infinity) ||
+            a.createdAt.getTime() - b.createdAt.getTime()
+        )[0]
+      if (!next) return null
+      Object.assign(next, { status: "running", startedAt: now, updatedAt: now })
+      return next
+    },
+    async insertSeedingCall(call) {
+      seedingCallRows.push({ ...call, createdAt: new Date() })
+    },
+    seedingCalls: async (requestId) =>
+      seedingCallRows.filter((call) => call.requestId === requestId),
+    seedingSpendSince: async (since) =>
+      seedingCallRows
+        .filter((call) => call.createdAt >= since)
+        .reduce((sum, call) => sum + (call.priceUsd ?? 0), 0),
+    async saveSeedingResult(result) {
+      const at = seedingResultRows.findIndex(
+        (row) => row.requestId === result.requestId && row.url === result.url
+      )
+      const row = { ...result, createdAt: at >= 0 ? seedingResultRows[at].createdAt : new Date() }
+      if (at >= 0) seedingResultRows[at] = row
+      else seedingResultRows.push(row)
+    },
+    seedingResults: async (requestIds) =>
+      seedingResultRows.filter((row) => requestIds.includes(row.requestId)),
     async setSeedingStatus(id, status) {
       const request = seeding.find((row) => row.id === id)
       if (!request) return null
@@ -1101,7 +1251,10 @@ export function memoryApiReviewStore(): ApiReviewStore {
       return request
     },
     async updateSeedingRequest(id, change) {
-      const request = seeding.find((row) => row.id === id && row.status === "open")
+      const request = seeding.find(
+        (row) =>
+          row.id === id && ["open", "awaiting_payment"].includes(row.status)
+      )
       if (!request) return null
       Object.assign(request, change, { updatedAt: new Date() })
       return request
