@@ -193,3 +193,10 @@
 .agentLink code {
   font-size: var(--text-xs);
 }
+
+.or {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}

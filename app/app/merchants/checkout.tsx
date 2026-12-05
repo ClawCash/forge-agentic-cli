@@ -88,6 +88,45 @@ export function Checkout({
     ? `Pay for my 402reviews seeding run with your x402 wallet: ${payment.x402_url} (exactly ${amount} USDC on Base).`
     : null
 
+  // Base Pay: a passkey popup for Coinbase and Base accounts, USDC on Base,
+  // no gas. Its result names the paying account; our server then finds that
+  // account's transfer on chain, like any other.
+  const [baseStep, setBaseStep] = useState<string | null>(null)
+  const [baseError, setBaseError] = useState<string | null>(null)
+  async function payWithBase() {
+    setBaseError(null)
+    setBaseStep("Approve the payment in the Base window")
+    try {
+      const { pay, getPaymentStatus } = await import("@base-org/account/payment/browser")
+      const result = await pay({ amount, to: payment.pay_to, telemetry: false })
+      if (!result.success) {
+        setBaseStep(null)
+        setBaseError(("error" in result && String(result.error)) || "The payment didn't go through.")
+        return
+      }
+      setBaseStep(STEPS.landing)
+      let sender: string | null = null
+      for (let i = 0; i < 40 && !sender; i++) {
+        const status = await getPaymentStatus({ id: result.id, telemetry: false })
+        if (status.status === "failed") throw new Error(status.message || "The payment failed on Base.")
+        if (status.status === "completed" && status.sender) sender = status.sender
+        else await sleep(3000)
+      }
+      if (!sender) throw new Error("The payment is taking a while. Give it a minute, then confirm it below.")
+      for (let tries = 0; tries < 30; tries++) {
+        const confirmed = await onConfirm(sender)
+        if (confirmed.ok) return
+        if (confirmed.status !== 402) throw new Error(confirmed.error ?? "We couldn't confirm the payment.")
+        await sleep(4000)
+      }
+      setWallet(sender)
+      throw new Error("Your payment is sent, but we haven't seen it on Base yet. Give it a minute, then confirm it below.")
+    } catch (failure) {
+      setBaseStep(null)
+      setBaseError((failure as Error).message || "The payment didn't go through.")
+    }
+  }
+
   async function startDaimo() {
     setDaimoBusy(true)
     setDaimoError(null)
@@ -211,6 +250,22 @@ export function Checkout({
         <strong>{amount} USDC</strong>
         <small>on Base</small>
       </div>
+
+      {!payment.daimo && (
+        <div className={styles.panel}>
+          {baseStep ? (
+            <p className={styles.step} aria-live="polite">
+              <span className={styles.spinner} aria-hidden />
+              {baseStep}
+            </p>
+          ) : (
+            <Button onClick={payWithBase}>Pay {amount} USDC with Base</Button>
+          )}
+          <p className={styles.hint}>With a Coinbase or Base account and a passkey. No gas, and the run starts by itself.</p>
+          {baseError && <p className={styles.error}>{baseError}</p>}
+          <p className={styles.or}>Or pay another way</p>
+        </div>
+      )}
 
       {payment.daimo && (
         <div className={styles.panel}>
