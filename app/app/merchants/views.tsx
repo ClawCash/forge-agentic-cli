@@ -1273,7 +1273,7 @@ export function SeedingView({
                 ? "Our agent is calling and reviewing your endpoints now. We'll email you when the reviews are up."
                 : `Paid, and in the queue. Our agent pays for up to ${callsEach} real calls to each endpoint and publishes what it finds. We'll email you when the reviews are up.`
               : active?.status === "awaiting_payment"
-                ? "Pay from a browser wallet, scan the QR code with a wallet app, or send to the address. The agent starts as soon as the payment lands."
+                ? "Connect a wallet and pay in USDC on Base, or give your agent the x402 link. The run starts by itself once it's paid."
                 : legacy
                   ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
                   : `Our review agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews". It runs on its own once you've paid.`
