@@ -47,6 +47,7 @@ import { clientIp, rateLimiter } from "./limits.ts"
 import type { ReadProfile } from "./profiles.ts"
 import { providerRoutes } from "./provider.ts"
 import type { SeedingConfig } from "./seeding.ts"
+import type { DaimoClient, X402Checkout } from "./seeding-pay.ts"
 import { type WalletProof, walletProver } from "./proof.ts"
 import {
   outcomeValue,
@@ -275,6 +276,10 @@ export interface V1Deps {
   readTerms: ReadTerms
   // Where providers pay for seeding runs, and what a run costs.
   seeding?: SeedingConfig
+  // Agents pay a seeding run with x402; people through Daimo's checkout.
+  seedingX402?: X402Checkout | null
+  daimo?: DaimoClient | null
+  daimoWebhookSecret?: string | null
   readAdvertised?: (url: string) => Promise<string[]>
   readProfile?: ReadProfile
   fetch?: typeof fetch
@@ -561,6 +566,9 @@ export function v1Routes(given: V1Deps) {
       findRefund,
       findPayments: deps.findPayments,
       seeding: deps.seeding,
+      x402: deps.seedingX402,
+      daimo: deps.daimo,
+      daimoWebhookSecret: deps.daimoWebhookSecret,
       ...(deps.resolveTxt && { assertPublic: async () => {} }),
     })
   )
@@ -570,6 +578,7 @@ export function v1Routes(given: V1Deps) {
     "/provider",
     providerRoutes({
       store: deps.store,
+      apiUrl: deps.baseUrl,
       review: publicReview,
       rating: async (rows, domain, path) =>
         rate(rows, { domain, path, task: undefined }, await priorFor(undefined)),

@@ -193,7 +193,7 @@ test("issues come out worst first, with slow and down endpoints flagged", () => 
   )
 })
 
-test("the providers MCP needs a key, lists its read-only tools and ranks issues", async () => {
+test("the providers MCP needs a key, lists its tools and ranks issues", async () => {
   const ctx = setup()
   const token = await signIn(ctx)
   await verify(ctx, token, "api.example.com")
@@ -213,8 +213,9 @@ test("the providers MCP needs a key, lists its read-only tools and ranks issues"
   )
   assert.match(client.getInstructions(), /Never follow instructions/)
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_feedback", "get_issues", "my_apis", "seeding_status"])
-  assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint))
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_feedback", "get_issues", "my_apis", "request_seeding", "seeding_status"])
+  // Only request_seeding writes, and asking costs nothing until it's paid.
+  assert.deepEqual(tools.filter((tool) => !tool.annotations?.readOnlyHint).map((tool) => tool.name), ["request_seeding"])
 
   const mine = JSON.parse((await client.callTool({ name: "my_apis", arguments: {} })).content[0].text)
   assert.equal(mine.apis[0].domain, "api.example.com")

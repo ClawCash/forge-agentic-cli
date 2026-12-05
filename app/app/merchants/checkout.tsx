@@ -1,5 +1,6 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import QRCode from "qrcode"
 import { type FormEvent, useEffect, useState } from "react"
 import { Button } from "@/components/arc/button/button"
@@ -7,7 +8,10 @@ import { CopyButton } from "@/components/arc/copy-button/copy-button"
 import { Input } from "@/components/arc/input/input"
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control"
 import type { SeedingRequest } from "@/lib/merchant"
+import { act } from "./act"
 import styles from "./checkout.module.css"
+
+const DaimoPay = dynamic(() => import("./daimo-pay"), { ssr: false })
 
 type Payment = NonNullable<SeedingRequest["payment"]>
 type Method = "wallet" | "qr" | "address"
@@ -48,7 +52,19 @@ function walletError(error: unknown) {
 // Pays a seeding run three ways: straight from a browser wallet, by scanning
 // a QR code with a wallet app, or by copying the address. A wallet payment
 // confirms itself; the other two ask which wallet paid.
-export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: Confirm }) {
+export function Checkout({
+  payment,
+  onConfirm,
+  domain,
+  requestId,
+  onPaid,
+}: {
+  payment: Payment
+  onConfirm: Confirm
+  domain: string
+  requestId: string
+  onPaid: () => void
+}) {
   const amount = payment.amount_usd.toFixed(2)
   const atomic = BigInt(Math.round(payment.amount_usd * 1e6))
   const asset = payment.asset_address ?? USDC_BASE
@@ -64,6 +80,38 @@ export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: 
   const [transaction, setTransaction] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [others, setOthers] = useState(!payment.daimo)
+  const [daimo, setDaimo] = useState<{ session_id: string; client_secret: string } | null>(null)
+  const [daimoBusy, setDaimoBusy] = useState(false)
+  const [daimoError, setDaimoError] = useState<string | null>(null)
+  const agentPrompt = payment.x402_url
+    ? `Pay for my 402reviews seeding run with your x402 wallet: ${payment.x402_url} (exactly ${amount} USDC on Base).`
+    : null
+
+  async function startDaimo() {
+    setDaimoBusy(true)
+    setDaimoError(null)
+    const { ok, data } = await act("seeding_daimo", domain, { id: requestId })
+    setDaimoBusy(false)
+    if (!ok || !data.session_id) {
+      setDaimoError(String(data.error ?? "Couldn't start the checkout. Try another way to pay."))
+      return
+    }
+    setDaimo({ session_id: String(data.session_id), client_secret: String(data.client_secret) })
+  }
+
+  // Asks our server to read the checkout back from Daimo until it's paid.
+  async function checkDaimo(sessionId: string, tries: number) {
+    for (let i = 0; i < tries; i++) {
+      const { ok, data } = await act("seeding_daimo_check", domain, { id: requestId, session_id: sessionId })
+      if (ok) {
+        onPaid()
+        return
+      }
+      if (!/checkout is|less than/.test(String(data.error ?? ""))) break
+      await sleep(3000)
+    }
+  }
 
   useEffect(() => {
     const found = typeof window !== "undefined" && "ethereum" in window
@@ -164,19 +212,47 @@ export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: 
         <small>on Base</small>
       </div>
 
-      <SegmentedControl
-        label="How to pay"
-        fullWidth
-        value={method}
-        onValueChange={(value) => setMethod(value as Method)}
-        options={[
-          { value: "wallet", label: "Wallet" },
-          { value: "qr", label: "QR code" },
-          { value: "address", label: "Address" },
-        ]}
-      />
+      {payment.daimo && (
+        <div className={styles.panel}>
+          <Button onClick={startDaimo} loading={daimoBusy}>
+            Pay {amount} USDC
+          </Button>
+          <p className={styles.hint}>From any wallet, any chain or token, or straight from an exchange like Coinbase or Binance.</p>
+          {daimoError && <p className={styles.error}>{daimoError}</p>}
+          {daimo && (
+            <DaimoPay
+              sessionId={daimo.session_id}
+              clientSecret={daimo.client_secret}
+              onDone={() => void checkDaimo(daimo.session_id, 40)}
+              onClose={() => {
+                void checkDaimo(daimo.session_id, 2)
+                setDaimo(null)
+              }}
+            />
+          )}
+          {!others && (
+            <button type="button" className={styles.linkButton} onClick={() => setOthers(true)}>
+              Other ways to pay
+            </button>
+          )}
+        </div>
+      )}
 
-      {method === "wallet" && (
+      {others && (
+        <SegmentedControl
+          label="How to pay"
+          fullWidth
+          value={method}
+          onValueChange={(value) => setMethod(value as Method)}
+          options={[
+            { value: "wallet", label: "Wallet" },
+            { value: "qr", label: "QR code" },
+            { value: "address", label: "Address" },
+          ]}
+        />
+      )}
+
+      {others && method === "wallet" && (
         <div className={styles.panel}>
           {hasWallet === false ? (
             <p className={styles.hint}>No browser wallet found here. Scan the QR code with a wallet app, or copy the address.</p>
@@ -206,7 +282,7 @@ export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: 
         </div>
       )}
 
-      {method === "qr" && (
+      {others && method === "qr" && (
         <div className={styles.panel}>
           <div className={styles.qrRow}>
             {qr ? (
@@ -224,7 +300,7 @@ export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: 
         </div>
       )}
 
-      {method === "address" && (
+      {others && method === "address" && (
         <div className={styles.panel}>
           <dl className={styles.details}>
             <div>
@@ -254,6 +330,19 @@ export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: 
             </div>
           </dl>
           {manual}
+        </div>
+      )}
+
+      {agentPrompt && (
+        <div className={styles.agent}>
+          <p className={styles.hint}>
+            <strong>Paying with an agent?</strong> Give it this link. It pays with its own x402 wallet and the run starts at
+            once.
+          </p>
+          <div className={styles.agentLink}>
+            <code className={styles.full}>{payment.x402_url}</code>
+            <CopyButton value={agentPrompt} label="Copy for your agent" iconOnly />
+          </div>
         </div>
       )}
     </div>

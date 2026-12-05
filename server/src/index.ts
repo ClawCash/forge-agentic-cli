@@ -17,6 +17,8 @@ import {
 } from "./v1/accounts.ts"
 import { chainFinder, chainRefunds } from "./v1/chains.ts"
 import { seedingConfig } from "./v1/seeding.ts"
+import { HTTPFacilitatorClient } from "@x402/core/server"
+import { daimoClient, DEFAULT_SEED_FACILITATOR, x402Checkout } from "./v1/seeding-pay.ts"
 import { seedingFromEnv } from "./seeding/index.ts"
 import { parseAdminEmails } from "./v1/admin.ts"
 import { mcpRoutes } from "./v1/mcp.ts"
@@ -158,6 +160,15 @@ if (isMain && process.env.FORWARD_TO) {
     findPayments: chainFinder(env),
     findRefund: chainRefunds(env),
     seeding: seedingConfig(env),
+    // Agents pay seeding with x402 through a facilitator; people with Daimo
+    // once DAIMO_API_KEY is set.
+    seedingX402: env.SEED_PAY_TO
+      ? x402Checkout(
+          new HTTPFacilitatorClient({ url: env.SEED_FACILITATOR_URL || DEFAULT_SEED_FACILITATOR })
+        )
+      : null,
+    daimo: env.DAIMO_API_KEY ? daimoClient({ apiKey: env.DAIMO_API_KEY }) : null,
+    daimoWebhookSecret: env.DAIMO_WEBHOOK_SECRET || null,
     sendCode: resendSender(env),
     adminEmails: parseAdminEmails(env.ADMIN_EMAILS),
     notify: resendNotifier(env, parseAdminEmails(env.ADMIN_EMAILS)),

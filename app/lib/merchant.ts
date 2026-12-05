@@ -38,6 +38,8 @@ export interface SeedingRequest {
     chain?: string
     asset: string
     asset_address?: string
+    x402_url?: string
+    daimo?: boolean
     pay_to: string
     amount_usd: number
     how: string

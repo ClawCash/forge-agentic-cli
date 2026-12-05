@@ -41,6 +41,13 @@ import {
   type SeedingConfig,
   seedingView,
 } from "./seeding.ts"
+import {
+  type DaimoClient,
+  daimoPayment,
+  daimoSignatureValid,
+  type SeedingPayment,
+  type X402Checkout,
+} from "./seeding-pay.ts"
 import { assertPublicHttps, locate, type ReadTerms } from "./terms.ts"
 
 // Merchants sign in with an emailed code, claim their API's domain, prove it
@@ -193,6 +200,10 @@ export function merchantRoutes(deps: {
   // Where seeding is paid and what a run costs. Paid seeding is off without
   // a payout address.
   seeding?: SeedingConfig
+  // Agents pay a run with x402; people can pay through Daimo's checkout.
+  x402?: X402Checkout | null
+  daimo?: DaimoClient | null
+  daimoWebhookSecret?: string | null
   resolveTxt?: ResolveTxt
   fetch?: typeof fetch
   assertPublic?: (url: string) => Promise<void>
@@ -224,6 +235,10 @@ export function merchantRoutes(deps: {
       `merchant-${kind}:${who || clientIp((name) => c.req.header(name))}`,
       perMinute
     ).allowed
+
+  // A seeding request as the page and agents see it, with its ways to pay.
+  const view = (request: SeedingRequest, results: Parameters<typeof seedingView>[1] = []) =>
+    seedingView(request, results, { apiUrl: deps.baseUrl, daimo: Boolean(deps.daimo) })
 
   // For the admin dashboard. A failure here never fails the request.
   const record = (email: string, kind: string, domain: string | null = null, detail: string | null = null) =>
@@ -279,7 +294,7 @@ export function merchantRoutes(deps: {
       ...(verified && {
         profile: profileView(profile.get(claim.domain)),
         seeding_requests: requests.map((request) =>
-          seedingView(request, results)
+          view(request, results)
         ),
         // Payments agents say failed without a charge. Unverified, so they
         // never move a rating, but they point at a real bottleneck.
@@ -666,8 +681,16 @@ export function merchantRoutes(deps: {
     contact_email: z.union([z.email().max(254), z.literal("")]).optional(),
   })
 
-  async function verifiedClaim(c: Context) {
-    const email = await sessionEmail(c)
+  // A provider key (mpk_…) is what a merchant's connected agent holds. It can
+  // ask for seeding, which costs nothing until paid, and nothing else here.
+  async function keyEmail(c: Context) {
+    const key = /^Bearer (mpk_[\w-]{20,})$/.exec(c.req.header("authorization") ?? "")?.[1]
+    if (!key) return null
+    return (await deps.store.providerKey(hashKey(key)))?.email ?? null
+  }
+
+  async function verifiedClaim(c: Context, allowKeys = false) {
+    const email = (await sessionEmail(c)) ?? (allowKeys ? await keyEmail(c) : null)
     if (!email) return { error: c.json({ error: "Sign in again" }, 401) }
     const domain = claimDomain(c.req.param("domain") ?? "")
     const { mine } = domain ? await claimOf(email, domain) : { mine: null }
@@ -779,7 +802,7 @@ export function merchantRoutes(deps: {
     "/claims/:domain/seeding",
     bodyLimit({ maxSize: 16_384 }),
     async (c) => {
-      const found = await verifiedClaim(c)
+      const found = await verifiedClaim(c, true)
       if ("error" in found) return found.error
       const body = z
         .object({
@@ -921,7 +944,7 @@ export function merchantRoutes(deps: {
               console.error(`seeding notice failed: ${error.message}`)
             )
         }
-        return c.json(seedingView(updated))
+        return c.json(view(updated))
       }
       const request: SeedingRequest = {
         id: `sr_${randomUUID()}`,
@@ -951,9 +974,87 @@ export function merchantRoutes(deps: {
         found.domain,
         `${endpoints.length} endpoint${endpoints.length === 1 ? "" : "s"} · $${quote}`
       )
-      return c.json(seedingView(request), 201)
+      return c.json(view(request), 201)
     }
   )
+
+  // Queues a request once a payment for it is found, whichever way it came:
+  // a transfer the provider confirms, an x402 payment, or a Daimo checkout.
+  // A payment's reference is unique, so it can pay for one run only. Returns
+  // null when that payment already paid for another run.
+  async function markPaid(request: SeedingRequest, payment: SeedingPayment, how: string) {
+    let paid: SeedingRequest | null
+    try {
+      paid = await deps.store.changeSeedingRequest(
+        request.id,
+        {
+          status: "queued",
+          payerWallet: payment.wallet,
+          paymentReference: payment.reference,
+          paymentTransaction: payment.transaction,
+          paidAt: payment.paidAt,
+        },
+        ["awaiting_payment"]
+      )
+    } catch (error) {
+      const code =
+        (error as { code?: string }).code ??
+        (error as { cause?: { code?: string } }).cause?.code
+      if (code === "23505") return null
+      throw error
+    }
+    if (!paid) return (await deps.store.seedingRequest(request.id)) ?? request
+    await record(
+      paid.email,
+      "seeding_paid",
+      paid.domain,
+      `$${paid.priceUsd} · ${how} · ${paid.paymentTransaction}`
+    )
+    const listed = paid.endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
+    await Promise.all([
+      deps
+        .notify?.(
+          `Seeding paid: ${paid.domain}`,
+          [
+            `${paid.email} paid $${paid.priceUsd} (${how}) to seed ${paid.domain}. It's in the queue.`,
+            "",
+            ...listed,
+            ...(paid.notes ? ["", `Notes: ${paid.notes}`] : []),
+            "",
+            `Payment: https://basescan.org/tx/${paid.paymentTransaction}`,
+          ].join("\n")
+        )
+        .catch((error: Error) =>
+          console.error(`seeding notice failed: ${error.message}`)
+        ),
+      deps
+        .sendEmail?.(
+          paid.email,
+          `Your seeding run for ${paid.domain} is in the queue`,
+          [
+            `Thanks, we got your payment of ${paid.priceUsd?.toFixed(2)} USDC for seeding ${paid.domain}.`,
+            "",
+            "Our seeding agent will pay for real calls to each endpoint, check what comes back, and publish an honest review of each one, labelled \"seeded by 402reviews\". We'll email you when the reviews are up.",
+            "",
+            RUN_NOT_RESULT,
+            "",
+            ...listed,
+            "",
+            `Your API's page: https://402reviews.xyz/s/${paid.domain}`,
+          ].join("\n")
+        )
+        .catch((error: Error) =>
+          console.error(`seeding confirmation failed: ${error.message}`)
+        ),
+    ])
+    return paid
+  }
+
+  // The request an id names, on the caller's verified domain.
+  async function ownRequest(c: Context, domain: string) {
+    const request = await deps.store.seedingRequest(c.req.param("id") ?? "")
+    return request && request.domain === domain ? request : null
+  }
 
   // The provider confirms they paid a quote. The payment is read on chain:
   // USDC on Base from their wallet to our seeding address, at least the
@@ -984,17 +1085,17 @@ export function merchantRoutes(deps: {
           400
         )
       }
-      const request = await deps.store.seedingRequest(c.req.param("id"))
-      if (!request || request.domain !== found.domain) {
+      const request = await ownRequest(c, found.domain)
+      if (!request) {
         return c.json({ error: "No such seeding request for this API." }, 404)
       }
       if (request.status !== "awaiting_payment") {
-        return c.json(seedingView(request))
+        return c.json(view(request))
       }
       if (!deps.findPayments) {
         return c.json({ error: "Paid seeding isn't open yet. Try again soon." }, 503)
       }
-      if (limited(c, "seeding-pay", 10, found.email)) {
+      if (limited(c, "seeding-pay", 30, found.email)) {
         return c.json({ error: "Too many tries. Wait a minute." }, 429)
       }
       let payments
@@ -1014,87 +1115,154 @@ export function merchantRoutes(deps: {
         }
         throw error
       }
-      let paid: SeedingRequest | null = null
       for (const payment of payments) {
-        try {
-          paid = await deps.store.changeSeedingRequest(
-            request.id,
-            {
-              status: "queued",
-              payerWallet: body.data.wallet.toLowerCase(),
-              paymentReference: payment.reference,
-              paymentTransaction: payment.transaction,
-              paidAt: payment.paidAt,
-            },
-            ["awaiting_payment"]
-          )
-          break
-        } catch (error) {
-          // Already used for another run: try the next payment.
-          const code =
-            (error as { code?: string }).code ??
-            (error as { cause?: { code?: string } }).cause?.code
-          if (code !== "23505") throw error
-        }
-      }
-      if (!paid) {
-        const latest = await deps.store.seedingRequest(request.id)
-        if (latest && latest.status !== "awaiting_payment") {
-          return c.json(seedingView(latest))
-        }
-        return c.json(
-          {
-            error: `No unused payment of at least ${request.priceUsd?.toFixed(2)} USDC on Base from ${body.data.wallet} to ${request.payTo} since you started this request. If you just sent it, wait a minute and check again.`,
-          },
-          402
+        const paid = await markPaid(
+          request,
+          { ...payment, wallet: body.data.wallet.toLowerCase() },
+          "transfer"
         )
+        if (paid) return c.json(view(paid))
       }
-      await record(
-        found.email,
-        "seeding_paid",
-        found.domain,
-        `$${paid.priceUsd} · ${paid.paymentTransaction}`
+      return c.json(
+        {
+          error: `No unused payment of at least ${request.priceUsd?.toFixed(2)} USDC on Base from ${body.data.wallet} to ${request.payTo} since you started this request. If you just sent it, wait a minute and check again.`,
+        },
+        402
       )
-      const listed = paid.endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
-      await Promise.all([
-        deps
-          .notify?.(
-            `Seeding paid: ${found.domain}`,
-            [
-              `${found.email} paid $${paid.priceUsd} to seed ${found.domain}. It's in the queue.`,
-              "",
-              ...listed,
-              ...(paid.notes ? ["", `Notes: ${paid.notes}`] : []),
-              "",
-              `Payment: https://basescan.org/tx/${paid.paymentTransaction}`,
-            ].join("\n")
-          )
-          .catch((error: Error) =>
-            console.error(`seeding notice failed: ${error.message}`)
-          ),
-        deps
-          .sendEmail?.(
-            found.email,
-            `Your seeding run for ${found.domain} is in the queue`,
-            [
-              `Thanks, we got your payment of ${paid.priceUsd?.toFixed(2)} USDC for seeding ${found.domain}.`,
-              "",
-              "Our seeding agent will pay for real calls to each endpoint, check what comes back, and publish an honest review of each one, labelled \"seeded by 402reviews\". We'll email you when the reviews are up.",
-              "",
-              RUN_NOT_RESULT,
-              "",
-              ...listed,
-              "",
-              `Your API's page: https://402reviews.xyz/s/${found.domain}`,
-            ].join("\n")
-          )
-          .catch((error: Error) =>
-            console.error(`seeding confirmation failed: ${error.message}`)
-          ),
-      ])
-      return c.json(seedingView(paid))
     }
   )
+
+  // Pays a run with x402, for agents: GET or POST it with an x402 wallet. The
+  // first answer is 402 with the exact price; the paid retry settles through
+  // the facilitator and queues the run. No sign-in: the link only pays.
+  app.on(["GET", "POST"], "/seeding/:id/x402", async (c) => {
+    const request = await deps.store.seedingRequest(c.req.param("id"))
+    if (!request) return c.json({ error: "No such seeding request." }, 404)
+    if (request.status !== "awaiting_payment") {
+      return c.json({
+        paid: true,
+        message: "This run is already paid for.",
+        request: view(request),
+      })
+    }
+    if (!deps.x402 || !request.payTo || request.priceUsd === null) {
+      return c.json({ error: "Paying with x402 isn't open yet." }, 503)
+    }
+    if (limited(c, "seeding-x402", 30)) {
+      return c.json({ error: "Too many tries. Wait a minute." }, 429)
+    }
+    const header = c.req.header("payment-signature") ?? c.req.header("x-payment")
+    let result
+    try {
+      result = await deps.x402.pay(
+        request,
+        `${deps.baseUrl ?? ""}/v1/merchant/seeding/${request.id}/x402`,
+        header
+      )
+    } catch (error) {
+      console.error(`seeding x402 failed: ${(error as Error).message}`)
+      return c.json({ error: "Couldn't reach the payment facilitator. Try again in a minute." }, 503)
+    }
+    if (!("paid" in result)) {
+      for (const [name, value] of Object.entries(result.headers)) c.header(name, value)
+      return c.json(result.body, result.status as 402)
+    }
+    const paid = await markPaid(request, result.paid, "x402")
+    for (const [name, value] of Object.entries(result.headers)) c.header(name, value)
+    if (!paid) {
+      // Settled, but the run was already paid another way. Never silent.
+      await deps
+        .notify?.(
+          `Seeding paid twice: ${request.domain}`,
+          `An x402 payment for ${request.id} settled after the run was already paid. Refund it: https://basescan.org/tx/${result.paid.transaction}`
+        )
+        .catch(() => {})
+      return c.json({ paid: true, message: "Paid, but this run was already paid for. We'll refund it.", request: view(request) })
+    }
+    return c.json({
+      paid: true,
+      message: "Paid. The run is in the queue, and the reviews go up when it finishes.",
+      request: view(paid),
+    })
+  })
+
+  // Starts a Daimo checkout for a request: any wallet, chain, token or
+  // exchange balance, delivered as USDC on Base to our payout address.
+  app.post("/claims/:domain/seeding/:id/daimo", async (c) => {
+    const found = await verifiedClaim(c)
+    if ("error" in found) return found.error
+    if (!deps.daimo) return c.json({ error: "Card and exchange checkout isn't open yet." }, 503)
+    const request = await ownRequest(c, found.domain)
+    if (!request) return c.json({ error: "No such seeding request for this API." }, 404)
+    if (request.status !== "awaiting_payment" || !request.payTo || request.priceUsd === null) {
+      return c.json(view(request))
+    }
+    if (limited(c, "seeding-daimo", 10, found.email)) {
+      return c.json({ error: "Too many tries. Wait a minute." }, 429)
+    }
+    try {
+      const session = await deps.daimo.createSession(request)
+      return c.json({ session_id: session.sessionId, client_secret: session.clientSecret })
+    } catch (error) {
+      console.error(`daimo session failed: ${(error as Error).message}`)
+      return c.json({ error: "Couldn't start the checkout. Try another way to pay." }, 502)
+    }
+  })
+
+  // Reads a Daimo checkout back from Daimo and, once it has paid this
+  // request, queues the run. The page asks while the checkout is open.
+  app.post(
+    "/claims/:domain/seeding/:id/daimo/check",
+    bodyLimit({ maxSize: 1024 }),
+    async (c) => {
+      const found = await verifiedClaim(c)
+      if ("error" in found) return found.error
+      if (!deps.daimo) return c.json({ error: "Card and exchange checkout isn't open yet." }, 503)
+      const request = await ownRequest(c, found.domain)
+      if (!request) return c.json({ error: "No such seeding request for this API." }, 404)
+      if (request.status !== "awaiting_payment") return c.json(view(request))
+      const body = z
+        .object({ session_id: z.string().trim().min(8).max(100) })
+        .safeParse(await c.req.json().catch(() => null))
+      if (!body.success) return c.json({ error: "Send the checkout's session_id." }, 400)
+      if (limited(c, "seeding-daimo-check", 60, found.email)) {
+        return c.json({ error: "Too many tries. Wait a minute." }, 429)
+      }
+      let session
+      try {
+        session = await deps.daimo.session(body.data.session_id)
+      } catch {
+        return c.json({ error: "Couldn't reach the checkout. Try again in a moment." }, 503)
+      }
+      const payment = daimoPayment(session, request, now())
+      if ("problem" in payment) return c.json({ error: payment.problem }, 402)
+      const paid = await markPaid(request, payment, "daimo")
+      if (!paid) return c.json({ error: "That payment already paid for another run." }, 409)
+      return c.json(view(paid))
+    }
+  )
+
+  // Daimo tells us when a checkout succeeds, so a run starts even if the
+  // provider closed the page. Signed with the webhook's secret.
+  app.post("/daimo/webhook", bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+    const secret = deps.daimoWebhookSecret
+    if (!secret || !deps.daimo) return c.json({ error: "Not set up" }, 404)
+    const raw = await c.req.text()
+    if (!daimoSignatureValid(c.req.header("daimo-signature"), raw, secret, now())) {
+      return c.json({ error: "Bad signature" }, 401)
+    }
+    const event = JSON.parse(raw) as { type?: string; data?: { session?: { sessionId?: string; metadata?: Record<string, string> } } }
+    const id = event.data?.session?.metadata?.seedingRequestId
+    const sessionId = event.data?.session?.sessionId
+    if (event.type !== "session.succeeded" || !id || !sessionId) return c.json({ ok: true })
+    const request = await deps.store.seedingRequest(id)
+    if (!request || request.status !== "awaiting_payment") return c.json({ ok: true })
+    // Read the session back with our key rather than trusting the body.
+    const session = await deps.daimo.session(sessionId)
+    const payment = daimoPayment(session, request, now())
+    if (!("problem" in payment)) await markPaid(request, payment, "daimo")
+    return c.json({ ok: true })
+  })
 
   return app
 }

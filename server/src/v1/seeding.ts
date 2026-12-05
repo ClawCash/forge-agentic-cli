@@ -68,9 +68,17 @@ export function seedingTarget(payTo: string) {
 const iso = (date: Date | null | undefined) =>
   date ? date.toISOString() : null
 
+// Ways to pay beside a plain transfer: the x402 link agents pay with their
+// own wallet, and whether the Daimo checkout is on.
+export type PayLinks = { apiUrl?: string; daimo?: boolean }
+
+export const x402PayUrl = (apiUrl: string, id: string) =>
+  `${apiUrl}/v1/merchant/seeding/${encodeURIComponent(id)}/x402`
+
 export function seedingView(
   request: SeedingRequest,
-  results: SeedingResult[] = []
+  results: SeedingResult[] = [],
+  links: PayLinks = {}
 ) {
   const unpaid =
     request.status === "awaiting_payment" &&
@@ -95,7 +103,11 @@ export function seedingView(
         asset_address: USDC_BASE,
         pay_to: request.payTo,
         amount_usd: request.priceUsd,
-        how: `Send ${(request.priceUsd as number).toFixed(2)} USDC on Base to ${request.payTo}, then confirm with the wallet you paid from.`,
+        ...(links.apiUrl && { x402_url: x402PayUrl(links.apiUrl, request.id) }),
+        daimo: Boolean(links.daimo),
+        how: links.apiUrl
+          ? `An agent pays x402_url with its own x402 wallet (USDC on Base, ${(request.priceUsd as number).toFixed(2)} exactly), and the run starts at once. Or send ${(request.priceUsd as number).toFixed(2)} USDC on Base to ${request.payTo}, then confirm with the wallet you paid from.`
+          : `Send ${(request.priceUsd as number).toFixed(2)} USDC on Base to ${request.payTo}, then confirm with the wallet you paid from.`,
         terms: RUN_NOT_RESULT,
       },
     }),

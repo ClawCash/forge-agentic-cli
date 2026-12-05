@@ -1308,7 +1308,13 @@ export function SeedingView({
               </p>
             )}
             {active?.status === "awaiting_payment" && active.payment && (
-              <Checkout payment={active.payment} onConfirm={confirm} />
+              <Checkout
+                payment={active.payment}
+                onConfirm={confirm}
+                domain={claim.domain}
+                requestId={active.id}
+                onPaid={() => router.refresh()}
+              />
             )}
             {locked && active?.payment_transaction && (
               <p className={styles.scanNote}>

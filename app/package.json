@@ -19,10 +19,12 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@daimo/sdk": "^1.8.8",
     "@radix-ui/react-checkbox": "^1.4.1",
     "@radix-ui/react-dialog": "^1.3.1",
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
+    "@solana/web3.js": "^1.99.0",
     "lucide-react": "1.34.0",
     "motion": "^14.14.0",
     "next": "16.2.6",
