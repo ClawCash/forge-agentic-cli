@@ -9,5 +9,5 @@ export async function act(action: string, domain: string, body: unknown) {
     string,
     unknown
   >
-  return { ok: !!res?.ok, data }
+  return { ok: !!res?.ok, status: res?.status ?? 0, data }
 }

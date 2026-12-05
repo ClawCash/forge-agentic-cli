@@ -31,6 +31,7 @@ import type { ApiData, ApiReview, Claim, EndpointScan, FoundEndpoint, SeedingReq
 import type { Pointer } from "@/lib/merchant-pointers"
 import { verifyPrompt } from "@/lib/merchant-prompt"
 import { act } from "./act"
+import { Checkout, type Confirm } from "./checkout"
 import styles from "./views.module.css"
 
 
@@ -632,7 +633,7 @@ function Seeding({
         !active
           ? `Pick endpoints, up to ${money(maxPrice)} a call. Our agent pays for real calls and publishes an honest review of each. You pay for the run, not the result.`
           : active.status === "awaiting_payment"
-            ? "Your quote is ready. Pay it in USDC on Base to start the run."
+            ? "Ready to pay. Send it in USDC on Base and the agent starts on its own."
             : paid
               ? "Your run is paid for. We'll email you when the reviews are up."
               : "You can change the endpoints until we've seeded them."
@@ -999,6 +1000,7 @@ export function SeedingView({
   )
   const [adding, setAdding] = useState("")
   const [notes, setNotes] = useState(request?.notes ?? "")
+  const [showNotes, setShowNotes] = useState(!!request?.notes)
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle")
   // Said once a send works; the request exists after it either way.
   const [sentLabel, setSentLabel] = useState("Request sent")
@@ -1011,10 +1013,6 @@ export function SeedingView({
   // Paid runs can't change. A quote can, until it's paid.
   const locked = !!active && PAID_SEEDING.includes(active.status)
   const legacy = active?.status === "open"
-  const [wallet, setWallet] = useState("")
-  const [transaction, setTransaction] = useState("")
-  const [payState, setPayState] = useState<"idle" | "busy">("idle")
-  const [payError, setPayError] = useState<string | null>(null)
 
   async function load() {
     setLoadError(null)
@@ -1067,6 +1065,14 @@ export function SeedingView({
             chosen.reduce((sum, endpoint) => sum + runFee + callsEach * (endpoint.price_usd ?? 0), 0) * 1e6
           ) / 1e4
         ) / 100
+  const callCost = chosen.reduce((sum, endpoint) => sum + callsEach * (endpoint.price_usd ?? 0), 0)
+  // On the pay step, whether the picks differ from the saved request.
+  const saved = new Set(active?.endpoints.map((endpoint) => endpoint.url) ?? [])
+  const changed =
+    !active ||
+    chosen.length !== saved.size ||
+    chosen.some((endpoint) => !saved.has(endpoint.url)) ||
+    notes.trim() !== (active.notes ?? "")
   const seedingOpen = legacy || (scan?.seeding_open ?? true)
   // No maxLength on the box: it cut long pastes off without a word. A count
   // and an error say it instead, and nothing is lost.
@@ -1132,27 +1138,17 @@ export function SeedingView({
       if (Array.isArray(data.endpoints)) setProblems((data.endpoints as Problem[]).filter((row) => row.problem))
       return
     }
-    setSentLabel(legacy ? "Request updated" : updating ? "Quote updated" : "Quote ready")
+    setSentLabel(legacy ? "Request updated" : updating ? "Saved" : "Ready to pay")
     setState("sent")
     router.refresh()
   }
 
-  async function confirmPay(event: FormEvent) {
-    event.preventDefault()
-    if (!active) return
-    setPayState("busy")
-    setPayError(null)
-    const { ok, data } = await act("seeding_pay", claim.domain, {
-      id: active.id,
-      wallet: wallet.trim(),
-      transaction: transaction.trim() || undefined,
-    })
-    setPayState("idle")
-    if (!ok) {
-      setPayError(String(data.error ?? "Couldn't confirm the payment. Try again."))
-      return
-    }
-    router.refresh()
+  // Checks the payment on chain; once it's found, the run is queued.
+  const confirm: Confirm = async (wallet, transaction) => {
+    if (!active) return { ok: false, status: 0 }
+    const { ok, status, data } = await act("seeding_pay", claim.domain, { id: active.id, wallet, transaction })
+    if (ok) router.refresh()
+    return { ok, status, error: ok ? undefined : String(data.error ?? "Couldn't confirm the payment. Try again.") }
   }
 
   const shown = active ?? finished
@@ -1170,7 +1166,7 @@ export function SeedingView({
     >
       <Grid columns="2-1" align="start">
         <Card
-          title="Endpoints to seed"
+          title="Endpoints to review"
           description={
             sources
               ? `Found in ${sources}. Pick up to ${max} that cost ${money(maxPrice)} or less a call.`
@@ -1210,7 +1206,7 @@ export function SeedingView({
                 return (
                   <li key={endpoint.url} data-off={off || undefined}>
                     <Checkbox
-                      aria-label={`Seed ${endpoint.path}`}
+                      aria-label={`Review ${endpoint.path}`}
                       checked={on}
                       disabled={off || (!on && picked.size >= max)}
                       onCheckedChange={(next) => toggle(endpoint.url, next === true)}
@@ -1262,17 +1258,25 @@ export function SeedingView({
 
         <Card
           className={styles.stickyCard}
-          title={locked ? "Your run" : active?.status === "awaiting_payment" ? "Pay for the run" : "Your request"}
+          title={
+            locked
+              ? "Your run"
+              : active?.status === "awaiting_payment"
+                ? `Pay ${money(active.price_usd ?? 0)} to start`
+                : legacy
+                  ? "Your request"
+                  : "Automated reviews"
+          }
           description={
             locked
               ? active?.status === "running"
                 ? "Our agent is calling and reviewing your endpoints now. We'll email you when the reviews are up."
                 : `Paid, and in the queue. Our agent pays for up to ${callsEach} real calls to each endpoint and publishes what it finds. We'll email you when the reviews are up.`
               : active?.status === "awaiting_payment"
-                ? "Send the amount below in USDC on Base, then confirm with the wallet you paid from. You can still change the endpoints and get a new quote."
+                ? "Pay from a browser wallet, scan the QR code with a wallet app, or send to the address. The agent starts as soon as the payment lands."
                 : legacy
                   ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
-                  : `Our agent pays for up to ${callsEach} real calls to each endpoint, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews".`
+                  : `Our review agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews". It runs on its own once you've paid.`
           }
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >
@@ -1284,7 +1288,7 @@ export function SeedingView({
                 <dd>{locked && active ? active.endpoints.length : `${chosen.length} of ${max}`}</dd>
               </div>
               <div>
-                <dt>{locked ? "Paid" : legacy ? "We pay" : "You pay"}</dt>
+                <dt>{locked ? "Paid" : legacy ? "We pay" : "Price"}</dt>
                 <dd>
                   {locked && active
                     ? money(active.price_usd ?? 0)
@@ -1298,37 +1302,13 @@ export function SeedingView({
             </dl>
             {!locked && !legacy && runFee !== null && (
               <p className={styles.scanNote}>
-                {money(runFee)} an endpoint, plus up to {callsEach} calls at its price.
+                {chosen.length > 0
+                  ? `${money(runFee)} × ${chosen.length} ${chosen.length === 1 ? "endpoint" : "endpoints"}, plus ${money(callCost)}${unpriced ? "+" : ""} for up to ${callsEach} calls each.`
+                  : `A fixed ${money(runFee)} per endpoint, plus up to ${callsEach} calls at its own price.`}
               </p>
             )}
             {active?.status === "awaiting_payment" && active.payment && (
-              <form className={styles.payBox} onSubmit={confirmPay}>
-                <p>
-                  Send <strong>{active.payment.amount_usd.toFixed(2)} USDC</strong> on Base to
-                </p>
-                <div className={styles.payTo}>
-                  <code>{active.payment.pay_to}</code>
-                  <CopyButton value={active.payment.pay_to} label="Copy address" iconOnly />
-                </div>
-                <Input
-                  label="Wallet you paid from"
-                  placeholder="0x…"
-                  value={wallet}
-                  onChange={(event) => setWallet(event.target.value)}
-                  spellCheck={false}
-                />
-                <Input
-                  label="Transaction hash, if you have it"
-                  placeholder="0x…"
-                  value={transaction}
-                  onChange={(event) => setTransaction(event.target.value)}
-                  spellCheck={false}
-                />
-                <Button type="submit" loading={payState === "busy"} disabled={!/^0x[0-9a-fA-F]{40}$/.test(wallet.trim())}>
-                  I&apos;ve paid
-                </Button>
-                {payError && <ErrorText>{payError}</ErrorText>}
-              </form>
+              <Checkout payment={active.payment} onConfirm={confirm} />
             )}
             {locked && active?.payment_transaction && (
               <p className={styles.scanNote}>
@@ -1339,29 +1319,43 @@ export function SeedingView({
             )}
             {!locked && (
               <>
-                <Textarea
-                  label="Notes for the agent"
-                  placeholder="Which task to try each endpoint on, or an input that shows it off."
-                  description={notesOver ? undefined : `${notesLength.toLocaleString("en-US")} of ${NOTES_MAX.toLocaleString("en-US")} characters`}
-                  error={notesOver ? `${(notesLength - NOTES_MAX).toLocaleString("en-US")} characters over the ${NOTES_MAX.toLocaleString("en-US")} limit` : undefined}
-                  rows={3}
-                  value={notes}
-                  onChange={(event) => {
-                    setNotes(event.target.value)
-                    setState("idle")
-                  }}
-                />
-                {seedingOpen ? (
+                {showNotes ? (
+                  <Textarea
+                    label="Instructions for the agent (optional)"
+                    placeholder={`For example: try ${chosen[0]?.path ?? "/search"} with an input that shows it off.`}
+                    description={notesOver ? undefined : `${notesLength.toLocaleString("en-US")} of ${NOTES_MAX.toLocaleString("en-US")} characters`}
+                    error={notesOver ? `${(notesLength - NOTES_MAX).toLocaleString("en-US")} characters over the ${NOTES_MAX.toLocaleString("en-US")} limit` : undefined}
+                    rows={3}
+                    value={notes}
+                    onChange={(event) => {
+                      setNotes(event.target.value)
+                      setState("idle")
+                    }}
+                  />
+                ) : (
+                  <button type="button" className={styles.moreEndpoints} onClick={() => setShowNotes(true)}>
+                    Add instructions for the agent (optional)
+                  </button>
+                )}
+                {!seedingOpen ? (
+                  <p className={styles.scanNote}>Paid seeding opens soon.</p>
+                ) : active?.status === "awaiting_payment" ? (
+                  changed && (
+                    <>
+                      <p className={styles.scanNote}>Save your changes to update the amount to pay.</p>
+                      <Button onClick={send} variant="secondary" loading={state === "busy"} disabled={chosen.length === 0 || notesOver}>
+                        Save changes
+                      </Button>
+                    </>
+                  )
+                ) : (
                   <Button
                     onClick={send}
-                    variant={active?.status === "awaiting_payment" ? "secondary" : "primary"}
                     loading={state === "busy"}
                     disabled={chosen.length === 0 || notesOver || state === "sent"}
                   >
-                    {state === "sent" ? sentLabel : legacy ? "Update request" : active ? "Update quote" : "Get a quote"}
+                    {state === "sent" ? sentLabel : legacy ? "Update request" : "Continue to payment"}
                   </Button>
-                ) : (
-                  <p className={styles.scanNote}>Paid seeding opens soon.</p>
                 )}
                 {!legacy && <p className={styles.scanNote}>{RUN_NOT_RESULT}</p>}
               </>

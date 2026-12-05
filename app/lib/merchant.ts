@@ -35,7 +35,9 @@ export interface SeedingRequest {
   // Present while a quote waits to be paid.
   payment?: {
     network: string
+    chain?: string
     asset: string
+    asset_address?: string
     pay_to: string
     amount_usd: number
     how: string

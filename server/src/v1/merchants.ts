@@ -1044,7 +1044,7 @@ export function merchantRoutes(deps: {
         }
         return c.json(
           {
-            error: `No unused payment of at least ${request.priceUsd?.toFixed(2)} USDC on Base from ${body.data.wallet} to ${request.payTo} since the quote. If you just sent it, wait a minute and check again.`,
+            error: `No unused payment of at least ${request.priceUsd?.toFixed(2)} USDC on Base from ${body.data.wallet} to ${request.payTo} since you started this request. If you just sent it, wait a minute and check again.`,
           },
           402
         )

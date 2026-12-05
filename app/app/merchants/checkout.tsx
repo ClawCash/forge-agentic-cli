@@ -1,0 +1,261 @@
+"use client"
+
+import QRCode from "qrcode"
+import { type FormEvent, useEffect, useState } from "react"
+import { Button } from "@/components/arc/button/button"
+import { CopyButton } from "@/components/arc/copy-button/copy-button"
+import { Input } from "@/components/arc/input/input"
+import SegmentedControl from "@/components/arc/segmented-control/segmented-control"
+import type { SeedingRequest } from "@/lib/merchant"
+import styles from "./checkout.module.css"
+
+type Payment = NonNullable<SeedingRequest["payment"]>
+type Method = "wallet" | "qr" | "address"
+export type Confirm = (wallet: string, transaction?: string) => Promise<{ ok: boolean; status: number; error?: string }>
+type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> }
+
+const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+const BASE_CHAIN_ID = 8453
+const BASE_CHAIN = {
+  chainId: "0x2105",
+  chainName: "Base",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: ["https://mainnet.base.org"],
+  blockExplorerUrls: ["https://basescan.org"],
+}
+const STEPS = {
+  connect: "Connect your wallet",
+  network: "Switch to Base in your wallet",
+  sign: "Approve the payment in your wallet",
+  landing: "Waiting for the payment to land on Base",
+} as const
+
+const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// USDC's transfer(to, amount), encoded by hand: one call, no library.
+function transferData(to: string, atomic: bigint) {
+  return `0xa9059cbb${to.slice(2).toLowerCase().padStart(64, "0")}${atomic.toString(16).padStart(64, "0")}`
+}
+
+function walletError(error: unknown) {
+  const code = (error as { code?: number })?.code
+  if (code === 4001) return "You cancelled in your wallet."
+  const message = (error as { message?: string })?.message
+  return message ? `Your wallet said: ${message}` : "Your wallet couldn't send the payment."
+}
+
+// Pays a seeding run three ways: straight from a browser wallet, by scanning
+// a QR code with a wallet app, or by copying the address. A wallet payment
+// confirms itself; the other two ask which wallet paid.
+export function Checkout({ payment, onConfirm }: { payment: Payment; onConfirm: Confirm }) {
+  const amount = payment.amount_usd.toFixed(2)
+  const atomic = BigInt(Math.round(payment.amount_usd * 1e6))
+  const asset = payment.asset_address ?? USDC_BASE
+  const uri = `ethereum:${asset}@${BASE_CHAIN_ID}/transfer?address=${payment.pay_to}&uint256=${atomic}`
+
+  const [method, setMethod] = useState<Method>("wallet")
+  const [hasWallet, setHasWallet] = useState<boolean | null>(null)
+  const [qr, setQr] = useState<string | null>(null)
+  const [step, setStep] = useState<keyof typeof STEPS | null>(null)
+  const [sent, setSent] = useState<{ from: string; hash: string } | null>(null)
+  const [walletProblem, setWalletProblem] = useState<string | null>(null)
+  const [wallet, setWallet] = useState("")
+  const [transaction, setTransaction] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const found = typeof window !== "undefined" && "ethereum" in window
+    setHasWallet(found)
+    if (!found) setMethod("qr")
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    QRCode.toString(uri, { type: "svg", margin: 1, errorCorrectionLevel: "M" })
+      .then((svg) => live && setQr(svg))
+      .catch(() => live && setQr(null))
+    return () => {
+      live = false
+    }
+  }, [uri])
+
+  async function payWithWallet() {
+    const eth = (window as unknown as { ethereum?: Eip1193 }).ethereum
+    if (!eth) {
+      setHasWallet(false)
+      return
+    }
+    setWalletProblem(null)
+    let from: string
+    let hash: string
+    try {
+      setStep("connect")
+      ;[from] = (await eth.request({ method: "eth_requestAccounts" })) as string[]
+      setStep("network")
+      try {
+        await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BASE_CHAIN.chainId }] })
+      } catch (switchError) {
+        if ((switchError as { code?: number })?.code !== 4902) throw switchError
+        await eth.request({ method: "wallet_addEthereumChain", params: [BASE_CHAIN] })
+      }
+      setStep("sign")
+      hash = (await eth.request({
+        method: "eth_sendTransaction",
+        params: [{ from, to: asset, data: transferData(payment.pay_to, atomic) }],
+      })) as string
+    } catch (failure) {
+      setStep(null)
+      setWalletProblem(walletError(failure))
+      return
+    }
+    setSent({ from, hash })
+    setStep("landing")
+    // A new payment takes a few seconds to show up on chain; keep asking.
+    for (let tries = 0; tries < 45; tries++) {
+      const result = await onConfirm(from, hash)
+      if (result.ok) return
+      if (result.status !== 402) {
+        setStep(null)
+        setWalletProblem(result.error ?? "We couldn't confirm the payment.")
+        return
+      }
+      await sleep(4000)
+    }
+    setStep(null)
+    setWalletProblem("Your payment is sent, but we haven't seen it on Base yet. Give it a minute, then confirm it below.")
+    setWallet(from)
+    setTransaction(hash)
+  }
+
+  async function confirmManually(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    const result = await onConfirm(wallet.trim(), transaction.trim() || undefined)
+    setBusy(false)
+    if (!result.ok) setError(result.error ?? "We couldn't confirm the payment. Try again.")
+  }
+
+  const manual = (
+    <form className={styles.manual} onSubmit={confirmManually}>
+      <p className={styles.hint}>Paid? Tell us which wallet paid, so we can find it on Base.</p>
+      <Input label="Wallet you paid from" placeholder="0x…" value={wallet} onChange={(event) => setWallet(event.target.value)} spellCheck={false} />
+      <Input
+        label="Transaction hash, if you have it"
+        placeholder="0x…"
+        value={transaction}
+        onChange={(event) => setTransaction(event.target.value)}
+        spellCheck={false}
+      />
+      <Button type="submit" loading={busy} disabled={!/^0x[0-9a-fA-F]{40}$/.test(wallet.trim())}>
+        I&apos;ve paid, start the run
+      </Button>
+      {error && <p className={styles.error}>{error}</p>}
+    </form>
+  )
+
+  return (
+    <div className={styles.checkout}>
+      <div className={styles.total}>
+        <span>Total</span>
+        <strong>{amount} USDC</strong>
+        <small>on Base</small>
+      </div>
+
+      <SegmentedControl
+        label="How to pay"
+        fullWidth
+        value={method}
+        onValueChange={(value) => setMethod(value as Method)}
+        options={[
+          { value: "wallet", label: "Wallet" },
+          { value: "qr", label: "QR code" },
+          { value: "address", label: "Address" },
+        ]}
+      />
+
+      {method === "wallet" && (
+        <div className={styles.panel}>
+          {hasWallet === false ? (
+            <p className={styles.hint}>No browser wallet found here. Scan the QR code with a wallet app, or copy the address.</p>
+          ) : step ? (
+            <p className={styles.step} aria-live="polite">
+              <span className={styles.spinner} aria-hidden />
+              {STEPS[step]}
+              {sent && step === "landing" && (
+                <a href={`https://basescan.org/tx/${sent.hash}`} target="_blank" rel="noreferrer">
+                  View on Basescan
+                </a>
+              )}
+            </p>
+          ) : (
+            <>
+              <Button onClick={payWithWallet} disabled={hasWallet === null}>
+                Pay {amount} USDC
+              </Button>
+              <p className={styles.hint}>
+                Works with MetaMask, Coinbase Wallet, Rabby and other browser wallets. It pays on Base and needs a little
+                ETH there for gas. The run starts by itself once the payment lands.
+              </p>
+            </>
+          )}
+          {walletProblem && <p className={styles.error}>{walletProblem}</p>}
+          {walletProblem && manual}
+        </div>
+      )}
+
+      {method === "qr" && (
+        <div className={styles.panel}>
+          <div className={styles.qrRow}>
+            {qr ? (
+              // The SVG comes from the qrcode library, built from our own payment link.
+              <div className={styles.qr} role="img" aria-label={`QR code to pay ${amount} USDC on Base`} dangerouslySetInnerHTML={{ __html: qr }} />
+            ) : (
+              <div className={styles.qr} aria-hidden />
+            )}
+            <p className={styles.hint}>
+              Scan with a wallet app. It fills in {amount} USDC on Base to {short(payment.pay_to)}. Check both before you
+              send.
+            </p>
+          </div>
+          {manual}
+        </div>
+      )}
+
+      {method === "address" && (
+        <div className={styles.panel}>
+          <dl className={styles.details}>
+            <div>
+              <dt>Network</dt>
+              <dd>Base</dd>
+            </div>
+            <div>
+              <dt>Token</dt>
+              <dd>
+                USDC <code>{short(asset)}</code>
+                <CopyButton value={asset} label="Copy token address" iconOnly />
+              </dd>
+            </div>
+            <div>
+              <dt>Amount</dt>
+              <dd>
+                {amount}
+                <CopyButton value={amount} label="Copy amount" iconOnly />
+              </dd>
+            </div>
+            <div>
+              <dt>Send to</dt>
+              <dd>
+                <code className={styles.full}>{payment.pay_to}</code>
+                <CopyButton value={payment.pay_to} label="Copy address" iconOnly />
+              </dd>
+            </div>
+          </dl>
+          {manual}
+        </div>
+      )}
+    </div>
+  )
+}
