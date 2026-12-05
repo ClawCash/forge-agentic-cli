@@ -489,6 +489,21 @@ export function adminRoutes(deps: {
     const seedingResults = await deps.store.seedingResults(
       seeding.map((request) => request.id)
     )
+    // Per claimed API: its reviews, and its latest seeding request.
+    const reviewsOn = new Map<string, { all: number; seeded: number }>()
+    for (const review of reviews) {
+      const tally = reviewsOn.get(review.domain) ?? { all: 0, seeded: 0 }
+      tally.all += 1
+      if (isSeeded(review)) tally.seeded += 1
+      reviewsOn.set(review.domain, tally)
+    }
+    const latestSeeding = new Map<string, SeedingRequest>()
+    for (const request of seeding) {
+      const latest = latestSeeding.get(request.domain)
+      if (!latest || request.createdAt > latest.createdAt) {
+        latestSeeding.set(request.domain, request)
+      }
+    }
     c.header("Cache-Control", "no-store")
     return c.json({
       admin_email: signedIn.email,
@@ -505,6 +520,9 @@ export function adminRoutes(deps: {
           method: claim.method,
           created_at: claim.createdAt.toISOString(),
           verified_at: claim.verifiedAt?.toISOString() ?? null,
+          reviews: reviewsOn.get(claim.domain)?.all ?? 0,
+          seeded_reviews: reviewsOn.get(claim.domain)?.seeded ?? 0,
+          seeding: latestSeeding.get(claim.domain)?.status ?? null,
         })),
         seeding_requests: seeding.map((request) =>
           seedingView(request, seedingResults)

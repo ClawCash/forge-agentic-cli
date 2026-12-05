@@ -21,12 +21,14 @@ import { type DataColumn, SortableDataTable } from "@/components/arc/sortable-da
 import { Timeline, type TimelineEvent } from "@/components/arc/timeline/timeline"
 import { Card, Grid, Page } from "@/components/merchant/page"
 import type { AdminStats } from "@/lib/admin"
+import { SITE_URL } from "@/lib/links"
 import { SeedingActions } from "./seeding-actions"
 import styles from "./views.module.css"
 
 type Merchants = NonNullable<AdminStats["merchants"]>
 type Person = AdminStats["people"][number]
 type Account = NonNullable<Merchants["accounts"]>[number]
+type Claim = Merchants["claims"][number] & { id: string }
 
 const number = (value: number) => value.toLocaleString("en-US")
 const count = (value: number, one: string, other = `${one}s`) =>
@@ -252,6 +254,82 @@ const SEED_LABEL = {
 // Waiting on us: free requests from before paid seeding, and paid runs.
 const WAITING = ["open", "queued", "running"]
 
+const METHOD = { dns: "DNS record", file: "File on the site" } as Record<string, string>
+
+// Every API whose owner proved they control the domain, newest first. Claims
+// still verifying are named underneath.
+function VerifiedApis({ merchants }: { merchants: Merchants }) {
+  const verified: Claim[] = merchants.claims
+    .filter((claim) => claim.status === "verified")
+    .map((claim) => ({ ...claim, id: `${claim.domain} ${claim.email}` }))
+  const pending = merchants.claims.filter((claim) => claim.status !== "verified")
+  const columns: DataColumn<Claim>[] = [
+    {
+      key: "domain",
+      label: "API",
+      sortable: true,
+      render: (_, row) => (
+        <a className={styles.apiLink} href={`${SITE_URL}/s/${row.domain}`} target="_blank" rel="noreferrer">
+          {row.domain}
+        </a>
+      ),
+    },
+    { key: "email", label: "Owner", sortable: true },
+    {
+      key: "verified_at",
+      label: "Verified",
+      sortable: true,
+      render: (value) => (value ? shortDate(String(value)) : ""),
+    },
+    { key: "method", label: "How", render: (value) => METHOD[String(value)] ?? "" },
+    {
+      key: "reviews",
+      label: "Reviews",
+      sortable: true,
+      numeric: true,
+      render: (_, row) =>
+        row.seeded_reviews ? `${number(row.reviews ?? 0)} (${number(row.seeded_reviews)} seeded)` : number(row.reviews ?? 0),
+    },
+    {
+      key: "seeding",
+      label: "Seeding",
+      render: (value) => {
+        const label = SEED_LABEL[String(value) as keyof typeof SEED_LABEL]
+        return label ? (
+          <Badge size="sm" tone={label[1]}>
+            {label[0]}
+          </Badge>
+        ) : (
+          <span className={styles.muted}>None</span>
+        )
+      },
+    },
+  ]
+  return (
+    <Card
+      title="Verified APIs"
+      description={
+        pending.length
+          ? `Still verifying: ${pending.map((claim) => claim.domain).join(", ")}.`
+          : "Owners who proved they control the domain."
+      }
+      flush
+    >
+      <div className={styles.flushTable}>
+        <SortableDataTable
+          rows={verified as unknown as (Claim & Record<string, unknown>)[]}
+          columns={columns as unknown as DataColumn<Claim & Record<string, unknown>>[]}
+          rowKey="id"
+          caption="Verified APIs"
+          itemName={{ one: "API", other: "APIs" }}
+          defaultSort={{ key: "verified_at", direction: "desc" }}
+          emptyMessage="No verified APIs yet."
+        />
+      </div>
+    </Card>
+  )
+}
+
 function SeedingQueue({ merchants, now }: { merchants: Merchants; now: number }) {
   const requests = [...merchants.seeding_requests].sort(
     (a, b) =>
@@ -424,6 +502,8 @@ export function ProvidersView({ stats }: { stats: AdminStats }) {
       </Metrics>
 
       <SeedingQueue merchants={merchants} now={now} />
+
+      <VerifiedApis merchants={merchants} />
 
       <Card title="Providers" flush>
         <div className={styles.flushTable}>

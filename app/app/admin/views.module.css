@@ -213,3 +213,12 @@
   align-items: center;
   gap: var(--space-2);
 }
+
+.apiLink {
+  color: var(--foreground);
+  text-decoration: none;
+}
+
+.apiLink:hover {
+  text-decoration: underline;
+}

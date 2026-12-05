@@ -399,6 +399,8 @@ test("seeding is quoted, paid in USDC on Base, then queued for the agent", async
   const admin = await signIn(ctx, ADMIN, "admin")
   const stats = await (await ctx.app.request("/v1/admin/stats", auth(admin))).json()
   assert.equal(stats.merchants.claims[0].domain, "api.example.com")
+  assert.equal(stats.merchants.claims[0].reviews, 0)
+  assert.equal(stats.merchants.claims[0].seeding, "awaiting_payment")
   assert.equal(stats.merchants.seeding_requests.length, 2)
   const retried = await ctx.app.request(
     `/v1/admin/seeding/${request.id}`,

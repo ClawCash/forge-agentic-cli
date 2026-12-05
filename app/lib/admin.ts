@@ -88,6 +88,9 @@ export interface AdminStats {
       method: string | null
       created_at: string
       verified_at: string | null
+      reviews?: number
+      seeded_reviews?: number
+      seeding?: string | null
     }[]
     seeding_requests: {
       id: string
