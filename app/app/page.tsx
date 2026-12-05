@@ -377,7 +377,7 @@ const PROVIDER_POINTS = [
   {
     icon: Sprout,
     title: "Request seeding",
-    line: "One click. We pay for real calls, up to $0.05 each, and post honest reviews.",
+    line: "Pick endpoints and pay in USDC. Our agent pays for real calls and publishes an honest review of each, whatever it finds.",
   },
   {
     icon: Plug,

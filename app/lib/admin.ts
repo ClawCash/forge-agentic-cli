@@ -95,7 +95,19 @@ export interface AdminStats {
       email: string
       endpoints: { url: string; price_usd: number }[]
       notes: string | null
-      status: "open" | "seeded" | "declined"
+      status:
+        | "awaiting_payment"
+        | "queued"
+        | "running"
+        | "done"
+        | "failed"
+        | "open"
+        | "seeded"
+        | "declined"
+      price_usd?: number | null
+      paid_at?: string | null
+      payment_transaction?: string | null
+      results?: { url: string; outcome: string; review_id: string | null; detail: string | null }[]
       created_at: string
     }[]
   }

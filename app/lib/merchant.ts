@@ -20,7 +20,37 @@ export interface SeedingRequest {
   domain: string
   endpoints: { url: string; price_usd: number }[]
   notes: string | null
-  status: "open" | "seeded" | "declined"
+  // Paid runs: awaiting_payment, queued, running, then done or failed.
+  // Requests from before paid seeding: open, then seeded or declined.
+  status:
+    | "awaiting_payment"
+    | "queued"
+    | "running"
+    | "done"
+    | "failed"
+    | "open"
+    | "seeded"
+    | "declined"
+  price_usd: number | null
+  // Present while a quote waits to be paid.
+  payment?: {
+    network: string
+    asset: string
+    pay_to: string
+    amount_usd: number
+    how: string
+    terms: string
+  }
+  paid_at: string | null
+  payment_transaction: string | null
+  started_at: string | null
+  finished_at: string | null
+  results: {
+    url: string
+    outcome: "reviewed" | "failed" | "not_run"
+    review_id: string | null
+    detail: string | null
+  }[]
   created_at: string
   updated_at: string
 }
@@ -43,6 +73,9 @@ export interface EndpointScan {
   skipped_templated: number
   max_price_usd: number
   max_endpoints: number
+  run_fee_usd: number | null
+  calls_per_endpoint: number
+  seeding_open: boolean
   endpoints: FoundEndpoint[]
 }
 
@@ -87,7 +120,13 @@ export interface MerchantMe {
   email: string
   claims: Claim[]
   provider_keys?: ProviderKeyView[]
-  limits: { seed_max_price_usd: number; seed_max_endpoints: number }
+  limits: {
+    seed_max_price_usd: number
+    seed_max_endpoints: number
+    seed_run_fee_usd: number | null
+    seed_calls_per_endpoint: number
+    seeding_open: boolean
+  }
 }
 
 export async function merchantApi(

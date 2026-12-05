@@ -239,18 +239,31 @@ export function AgentsView({ stats }: { stats: AdminStats }) {
   )
 }
 
-const SEED_TONE = { open: "info", seeded: "success", declined: "danger" } as const
+const SEED_LABEL = {
+  awaiting_payment: ["Awaiting payment", "neutral"],
+  queued: ["Paid, queued", "warning"],
+  running: ["Running", "info"],
+  done: ["Done", "success"],
+  failed: ["Didn't run", "danger"],
+  open: ["Open, free", "info"],
+  seeded: ["Seeded", "success"],
+  declined: ["Declined", "danger"],
+} as const
+// Waiting on us: free requests from before paid seeding, and paid runs.
+const WAITING = ["open", "queued", "running"]
 
 function SeedingQueue({ merchants, now }: { merchants: Merchants; now: number }) {
   const requests = [...merchants.seeding_requests].sort(
-    (a, b) => Number(b.status === "open") - Number(a.status === "open") || b.created_at.localeCompare(a.created_at)
+    (a, b) =>
+      Number(WAITING.includes(b.status)) - Number(WAITING.includes(a.status)) ||
+      b.created_at.localeCompare(a.created_at)
   )
   return (
     <Card
       title="Seeding requests"
       description={
         requests.length
-          ? `${requests.filter((r) => r.status === "open").length} open. We pay for a few calls and post honest reviews.`
+          ? `${requests.filter((r) => WAITING.includes(r.status)).length} waiting on us. Paid runs go to the seeding agent; "Run free" sends an older free request there too.`
           : "Requests show here when a provider asks."
       }
     >
@@ -267,8 +280,9 @@ function SeedingQueue({ merchants, now }: { merchants: Merchants; now: number })
                     {request.email}, {ago(request.created_at, now)}
                   </span>
                 </span>
-                <Badge size="sm" tone={SEED_TONE[request.status]}>
-                  {request.status === "open" ? "Open" : request.status === "seeded" ? "Seeded" : "Declined"}
+                <Badge size="sm" tone={(SEED_LABEL[request.status] ?? SEED_LABEL.open)[1]}>
+                  {(SEED_LABEL[request.status] ?? SEED_LABEL.open)[0]}
+                  {request.price_usd ? ` · $${request.price_usd.toFixed(2)}` : ""}
                 </Badge>
               </div>
               {request.endpoints.length ? (
@@ -281,9 +295,19 @@ function SeedingQueue({ merchants, now }: { merchants: Merchants; now: number })
                   ))}
                 </ul>
               ) : (
-                <p className={styles.muted}>No endpoints listed. Pick a few that cost $0.05 or less a call.</p>
+                <p className={styles.muted}>No endpoints listed.</p>
               )}
               {request.notes && <p className={styles.notes}>{request.notes}</p>}
+              {request.results && request.results.length > 0 && (
+                <ul className={styles.endpoints}>
+                  {request.results.map((result) => (
+                    <li key={result.url}>
+                      <code>{result.url}</code>
+                      <span>{result.outcome === "reviewed" ? "Reviewed" : result.detail ?? result.outcome}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <SeedingActions id={request.id} status={request.status} />
             </li>
           ))}

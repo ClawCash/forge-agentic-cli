@@ -569,10 +569,46 @@ function Pointers({ pointers }: { pointers: Pointer[] }) {
 // Matches SEED_NOTES_MAX on the server.
 const NOTES_MAX = 2000
 
+// $5.00, $0.05, $0.018, $0.0025: cents always, more digits only when they matter.
+const money = (usd: number) => {
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  const [whole, cents = ""] = usd.toFixed(4).replace(/0+$/, "").split(".")
+  return `$${whole}.${cents.padEnd(2, "0")}`
+}
+
 const SEED_STATUS: Record<SeedingRequest["status"], { label: string; tone: BadgeTone }> = {
+  awaiting_payment: { label: "Awaiting payment", tone: "warning" },
+  queued: { label: "Paid, in queue", tone: "info" },
+  running: { label: "Running", tone: "info" },
+  done: { label: "Done", tone: "success" },
+  failed: { label: "Didn't run", tone: "danger" },
   open: { label: "Requested", tone: "info" },
   seeded: { label: "Seeded", tone: "success" },
   declined: { label: "Declined", tone: "danger" },
+}
+
+// A request in one of these is the API's current one.
+const ACTIVE_SEEDING: SeedingRequest["status"][] = ["open", "awaiting_payment", "queued", "running"]
+const PAID_SEEDING: SeedingRequest["status"][] = ["queued", "running"]
+
+// Matches RUN_NOT_RESULT on the server.
+const RUN_NOT_RESULT = "You're paying for the run. We publish whatever we find, good or bad. Results aren't guaranteed."
+
+function requestLine(request: SeedingRequest) {
+  const when =
+    request.status === "done" || request.status === "seeded"
+      ? `Done ${day(request.finished_at ?? request.updated_at)}`
+      : PAID_SEEDING.includes(request.status) && request.paid_at
+        ? `Paid ${day(request.paid_at)}`
+        : `Sent ${day(request.created_at)}`
+  const count = request.endpoints.length
+  return [
+    when,
+    count > 0 ? `${count} ${count === 1 ? "endpoint" : "endpoints"}` : null,
+    request.price_usd !== null ? `$${request.price_usd.toFixed(2)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 }
 
 function Seeding({
@@ -585,27 +621,36 @@ function Seeding({
   maxPrice: number
 }) {
   const mine = requests.filter((request) => request.domain === claim.domain)
-  const open = mine.find((request) => request.status === "open")
+  const active = mine.find((request) => ACTIVE_SEEDING.includes(request.status))
+  const paid = !!active && PAID_SEEDING.includes(active.status)
   const picker = `?api=${encodeURIComponent(claim.domain)}&tab=seeding`
 
   return (
     <Card
       title="Seeding"
       description={
-        mine.length === 0
-          ? `Pick the endpoints you want reviewed. We pay for a real call to each, up to $${maxPrice.toFixed(2)} a call, and post honest reviews.`
-          : open
-            ? "You can change the endpoints until we've seeded them."
-            : "Requests you've sent, newest first."
+        !active
+          ? `Pick endpoints, up to ${money(maxPrice)} a call. Our agent pays for real calls and publishes an honest review of each. You pay for the run, not the result.`
+          : active.status === "awaiting_payment"
+            ? "Your quote is ready. Pay it in USDC on Base to start the run."
+            : paid
+              ? "Your run is paid for. We'll email you when the reviews are up."
+              : "You can change the endpoints until we've seeded them."
       }
     >
-      {(mine.length === 0 || open) && (
-        <div className={styles.seedAsk}>
-          <LinkButton href={picker} variant={open ? "secondary" : "primary"}>
-            {open ? "Change endpoints" : "Choose endpoints"}
-          </LinkButton>
-        </div>
-      )}
+      <div className={styles.seedAsk}>
+        <LinkButton href={picker} variant={!active || active.status === "awaiting_payment" ? "primary" : "secondary"}>
+          {!active
+            ? mine.length > 0
+              ? "Seed more endpoints"
+              : "Choose endpoints"
+            : active.status === "awaiting_payment"
+              ? "Pay for the run"
+              : paid
+                ? "See the run"
+                : "Change endpoints"}
+        </LinkButton>
+      </div>
       {mine.length > 0 && (
         <ul className={styles.requests}>
           {mine.map((request) => {
@@ -614,13 +659,7 @@ function Seeding({
               <li key={request.id}>
                 <span className={styles.requestText}>
                   <code>{request.domain}</code>
-                  <small>
-                    {request.status === "seeded"
-                      ? `Seeded ${day(request.updated_at)}`
-                      : `Sent ${day(request.created_at)}`}
-                    {request.endpoints.length > 0 &&
-                      ` · ${request.endpoints.length} ${request.endpoints.length === 1 ? "endpoint" : "endpoints"}`}
-                  </small>
+                  <small>{requestLine(request)}</small>
                 </span>
                 <Badge tone={status.tone} size="sm">
                   {status.label}
@@ -906,14 +945,39 @@ export function OverviewView({
 
 // ---------------------------------------------------------------- Seeding
 
-// $5.00, $0.05, $0.018, $0.0025: cents always, more digits only when they matter.
-const money = (usd: number) => {
-  if (usd >= 1) return `$${usd.toFixed(2)}`
-  const [whole, cents = ""] = usd.toFixed(4).replace(/0+$/, "").split(".")
-  return `$${whole}.${cents.padEnd(2, "0")}`
-}
 
 type Problem = { url: string; problem: string | null }
+
+const OUTCOME: Record<SeedingRequest["results"][number]["outcome"], { label: string; tone: BadgeTone }> = {
+  reviewed: { label: "Reviewed", tone: "success" },
+  failed: { label: "Couldn't review", tone: "warning" },
+  not_run: { label: "Not run", tone: "neutral" },
+}
+
+// What the last run did with each endpoint.
+function RunResults({ request }: { request: SeedingRequest }) {
+  return (
+    <div>
+      <p className={styles.scanNote}>Last run, {day(request.finished_at ?? request.updated_at)}</p>
+      <ul className={styles.requests}>
+        {request.results.map((result) => {
+          const outcome = OUTCOME[result.outcome] ?? OUTCOME.not_run
+          return (
+            <li key={result.url}>
+              <span className={styles.requestText}>
+                <code>{new URL(result.url).pathname || "/"}</code>
+                {result.detail && <small>{result.detail}</small>}
+              </span>
+              <Badge tone={outcome.tone} size="sm">
+                {outcome.label}
+              </Badge>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
 
 // Picking what to seed: the paid endpoints the API publishes, read from its
 // openapi.json and /.well-known/x402, with a box beside each cheap enough one.
@@ -941,7 +1005,16 @@ export function SeedingView({
   const [error, setError] = useState<string | null>(null)
   const [problems, setProblems] = useState<Problem[]>([])
   const [showBlocked, setShowBlocked] = useState(false)
-  const locked = !!request && request.status !== "open"
+  // The API's current request, if any; a finished one only shows its results.
+  const active = request && ACTIVE_SEEDING.includes(request.status) ? request : null
+  const finished = request && !active ? request : null
+  // Paid runs can't change. A quote can, until it's paid.
+  const locked = !!active && PAID_SEEDING.includes(active.status)
+  const legacy = active?.status === "open"
+  const [wallet, setWallet] = useState("")
+  const [transaction, setTransaction] = useState("")
+  const [payState, setPayState] = useState<"idle" | "busy">("idle")
+  const [payError, setPayError] = useState<string | null>(null)
 
   async function load() {
     setLoadError(null)
@@ -961,7 +1034,7 @@ export function SeedingView({
   }, [])
 
   const max = scan?.max_endpoints ?? 10
-  const maxPrice = scan?.max_price_usd ?? 0.05
+  const maxPrice = scan?.max_price_usd ?? 1
   // Endpoints from the last request that the scan no longer finds stay listed.
   const known = new Set([...(scan?.endpoints ?? []), ...extra].map((endpoint) => endpoint.url))
   const leftover: FoundEndpoint[] = (request?.endpoints ?? [])
@@ -981,6 +1054,20 @@ export function SeedingView({
   const blocked = all.filter((endpoint) => endpoint.problem)
   const chosen = all.filter((endpoint) => picked.has(endpoint.url))
   const total = chosen.reduce((sum, endpoint) => sum + (endpoint.price_usd ?? 0), 0)
+  // The quote, worked out like the server does: the run fee per endpoint plus
+  // every call the agent may make, rounded up to the cent.
+  const runFee = scan?.run_fee_usd ?? null
+  const callsEach = scan?.calls_per_endpoint ?? 3
+  const unpriced = chosen.some((endpoint) => endpoint.price_usd === null)
+  const quote =
+    runFee === null
+      ? null
+      : Math.ceil(
+          Math.round(
+            chosen.reduce((sum, endpoint) => sum + runFee + callsEach * (endpoint.price_usd ?? 0), 0) * 1e6
+          ) / 1e4
+        ) / 100
+  const seedingOpen = legacy || (scan?.seeding_open ?? true)
   // No maxLength on the box: it cut long pastes off without a word. A count
   // and an error say it instead, and nothing is lost.
   const notesLength = notes.trim().length
@@ -1031,7 +1118,7 @@ export function SeedingView({
   }
 
   async function send() {
-    const updating = !!request
+    const updating = !!active
     setState("busy")
     setError(null)
     setProblems([])
@@ -1045,12 +1132,31 @@ export function SeedingView({
       if (Array.isArray(data.endpoints)) setProblems((data.endpoints as Problem[]).filter((row) => row.problem))
       return
     }
-    setSentLabel(updating ? "Request updated" : "Request sent")
+    setSentLabel(legacy ? "Request updated" : updating ? "Quote updated" : "Quote ready")
     setState("sent")
     router.refresh()
   }
 
-  const status = request ? (SEED_STATUS[request.status] ?? SEED_STATUS.open) : null
+  async function confirmPay(event: FormEvent) {
+    event.preventDefault()
+    if (!active) return
+    setPayState("busy")
+    setPayError(null)
+    const { ok, data } = await act("seeding_pay", claim.domain, {
+      id: active.id,
+      wallet: wallet.trim(),
+      transaction: transaction.trim() || undefined,
+    })
+    setPayState("idle")
+    if (!ok) {
+      setPayError(String(data.error ?? "Couldn't confirm the payment. Try again."))
+      return
+    }
+    router.refresh()
+  }
+
+  const shown = active ?? finished
+  const status = shown ? (SEED_STATUS[shown.status] ?? SEED_STATUS.open) : null
   const sources = scan?.sources.length
     ? scan.sources.map((source) => `${claim.domain}/${source}`).join(" and ")
     : null
@@ -1156,33 +1262,85 @@ export function SeedingView({
 
         <Card
           className={styles.stickyCard}
-          title="Your request"
+          title={locked ? "Your run" : active?.status === "awaiting_payment" ? "Pay for the run" : "Your request"}
           description={
             locked
-              ? request?.status === "seeded"
-                ? `Seeded ${day(request.updated_at)}. The reviews are on your API's page.`
-                : "We couldn't seed this one. Reply to our email if you'd like us to look again."
-              : "We pay for one real call to each endpoint and review what comes back. Seeded reviews say so, and claiming your API never changes a rating."
+              ? active?.status === "running"
+                ? "Our agent is calling and reviewing your endpoints now. We'll email you when the reviews are up."
+                : `Paid, and in the queue. Our agent pays for up to ${callsEach} real calls to each endpoint and publishes what it finds. We'll email you when the reviews are up.`
+              : active?.status === "awaiting_payment"
+                ? "Send the amount below in USDC on Base, then confirm with the wallet you paid from. You can still change the endpoints and get a new quote."
+                : legacy
+                  ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
+                  : `Our agent pays for up to ${callsEach} real calls to each endpoint, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews".`
           }
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >
           <div className={styles.requestSummary}>
+            {finished && finished.results.length > 0 && <RunResults request={finished} />}
             <dl className={styles.summary}>
               <div>
                 <dt>Endpoints</dt>
-                <dd>
-                  {chosen.length} of {max}
-                </dd>
+                <dd>{locked && active ? active.endpoints.length : `${chosen.length} of ${max}`}</dd>
               </div>
               <div>
-                <dt>We pay</dt>
-                <dd>{money(total)}</dd>
+                <dt>{locked ? "Paid" : legacy ? "We pay" : "You pay"}</dt>
+                <dd>
+                  {locked && active
+                    ? money(active.price_usd ?? 0)
+                    : legacy
+                      ? money(total)
+                      : quote === null
+                        ? "None"
+                        : `${money(quote)}${unpriced ? "+" : ""}`}
+                </dd>
               </div>
             </dl>
+            {!locked && !legacy && runFee !== null && (
+              <p className={styles.scanNote}>
+                {money(runFee)} an endpoint, plus up to {callsEach} calls at its price.
+              </p>
+            )}
+            {active?.status === "awaiting_payment" && active.payment && (
+              <form className={styles.payBox} onSubmit={confirmPay}>
+                <p>
+                  Send <strong>{active.payment.amount_usd.toFixed(2)} USDC</strong> on Base to
+                </p>
+                <div className={styles.payTo}>
+                  <code>{active.payment.pay_to}</code>
+                  <CopyButton value={active.payment.pay_to} label="Copy address" iconOnly />
+                </div>
+                <Input
+                  label="Wallet you paid from"
+                  placeholder="0x…"
+                  value={wallet}
+                  onChange={(event) => setWallet(event.target.value)}
+                  spellCheck={false}
+                />
+                <Input
+                  label="Transaction hash, if you have it"
+                  placeholder="0x…"
+                  value={transaction}
+                  onChange={(event) => setTransaction(event.target.value)}
+                  spellCheck={false}
+                />
+                <Button type="submit" loading={payState === "busy"} disabled={!/^0x[0-9a-fA-F]{40}$/.test(wallet.trim())}>
+                  I&apos;ve paid
+                </Button>
+                {payError && <ErrorText>{payError}</ErrorText>}
+              </form>
+            )}
+            {locked && active?.payment_transaction && (
+              <p className={styles.scanNote}>
+                <a href={`https://basescan.org/tx/${active.payment_transaction}`} target="_blank" rel="noreferrer">
+                  See the payment on Basescan
+                </a>
+              </p>
+            )}
             {!locked && (
               <>
                 <Textarea
-                  label="Notes for us"
+                  label="Notes for the agent"
                   placeholder="Which task to try each endpoint on, or an input that shows it off."
                   description={notesOver ? undefined : `${notesLength.toLocaleString("en-US")} of ${NOTES_MAX.toLocaleString("en-US")} characters`}
                   error={notesOver ? `${(notesLength - NOTES_MAX).toLocaleString("en-US")} characters over the ${NOTES_MAX.toLocaleString("en-US")} limit` : undefined}
@@ -1193,9 +1351,19 @@ export function SeedingView({
                     setState("idle")
                   }}
                 />
-                <Button onClick={send} loading={state === "busy"} disabled={chosen.length === 0 || notesOver || state === "sent"}>
-                  {state === "sent" ? sentLabel : request ? "Update request" : "Request seeding"}
-                </Button>
+                {seedingOpen ? (
+                  <Button
+                    onClick={send}
+                    variant={active?.status === "awaiting_payment" ? "secondary" : "primary"}
+                    loading={state === "busy"}
+                    disabled={chosen.length === 0 || notesOver || state === "sent"}
+                  >
+                    {state === "sent" ? sentLabel : legacy ? "Update request" : active ? "Update quote" : "Get a quote"}
+                  </Button>
+                ) : (
+                  <p className={styles.scanNote}>Paid seeding opens soon.</p>
+                )}
+                {!legacy && <p className={styles.scanNote}>{RUN_NOT_RESULT}</p>}
               </>
             )}
             {error && <ErrorText>{error}</ErrorText>}

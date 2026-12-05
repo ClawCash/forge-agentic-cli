@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic"
 // One endpoint for the page's buttons, so the token stays in the cookie.
 const ACTIONS: Record<
   string,
-  (domain: string) => { path: string; method: string }
+  (domain: string, body: Record<string, unknown>) => { path: string; method: string }
 > = {
   claim: () => ({ path: "claims", method: "POST" }),
   check: (domain) => ({
@@ -19,6 +19,11 @@ const ACTIONS: Record<
   }),
   seeding: (domain) => ({
     path: `claims/${encodeURIComponent(domain)}/seeding`,
+    method: "POST",
+  }),
+  // Confirms a USDC payment for a seeding quote; the body names the request.
+  seeding_pay: (domain, body) => ({
+    path: `claims/${encodeURIComponent(domain)}/seeding/${encodeURIComponent(String(body.id ?? ""))}/pay`,
     method: "POST",
   }),
   // A refund the owner sent back for one review, checked on chain.
@@ -48,7 +53,8 @@ export async function POST(request: Request) {
   const action = ACTIONS[String(input?.action)]
   if (!action)
     return Response.json({ error: "Unknown action" }, { status: 400 })
-  const { path, method } = action(String(input?.domain ?? ""))
+  const body = (input?.body ?? {}) as Record<string, unknown>
+  const { path, method } = action(String(input?.domain ?? ""), body)
   const { status, data } = await merchantApi(path, {
     method,
     token,
