@@ -6,6 +6,8 @@ export const SEED_WALLETS = new Set(
   [
     "0x04d193a332f38980ec9a5ec87789009ab55b5dde",
     "0x26eb3ad54c12fc7133a2b2b6eddc0692d94ebcea",
+    // The seeding agent (server/src/seeding), paying on Base.
+    "0xa076f02e715037e2115c3cd7b227d27344546c40",
     ...(process.env.SEED_WALLETS_EXTRA ?? "").split(","),
   ]
     .map((wallet) => wallet.trim().toLowerCase())

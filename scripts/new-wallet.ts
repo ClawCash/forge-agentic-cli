@@ -1,5 +1,5 @@
-// Generates a throwaway ECDSA wallet for Hedera testnet. Never fund it
-// with real money.
+// Generates a fresh EVM wallet. The same key works on Base, Hedera and other
+// EVM chains. It's a hot wallet: keep only small amounts in it.
 //
 //   npm run wallet:new                              print address and private key
 //   npm run wallet:new -- --save AGENT_A_PRIVATE_KEY  write the key to .env, print only the address
@@ -49,10 +49,10 @@ function main() {
   } else {
     console.log(`Address:     ${address}`)
     console.log(`Private key: ${privateKey}`)
-    console.log("Testnet only. Anyone with this key controls the wallet.")
+    console.log("Anyone with this key controls the wallet.")
   }
   console.log(
-    "Fund on Hedera testnet: HBAR at https://portal.hedera.com/faucet, then USDC at https://faucet.circle.com (Hedera Testnet)"
+    "The same address works on any EVM chain. Fund it on the chain you'll pay on, with only what it needs."
   )
 }
 
