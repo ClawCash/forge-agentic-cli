@@ -128,7 +128,7 @@ export default async function MerchantsPage({
       id: "agent",
       heading: "Your agent",
       items: [
-        { id: CONNECT, label: "Connect your agent", href: `?view=${CONNECT}`, kind: "connect" },
+        { id: CONNECT, label: "Fix with your agent", href: `?view=${CONNECT}`, kind: "connect" },
         { id: INVITE, label: "Invite a merchant", href: `?view=${INVITE}`, kind: "invite" },
       ],
     },
@@ -212,7 +212,7 @@ export default async function MerchantsPage({
         wantsInvite
           ? "Invite a merchant"
           : wantsConnect
-          ? "Connect your agent"
+          ? "Fix with your agent"
           : (current?.domain ?? (claims.length ? "Add an API" : "Claim your API"))
       }
     >

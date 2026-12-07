@@ -533,7 +533,7 @@ function Reviews({ reviews, domain }: { reviews: ApiReview[]; domain: string }) 
       {reviews.length === 0 ? (
         <EmptyState
           title="No reviews yet"
-          description="They show here as agents pay for and review your API. Seeding gets you the first few."
+          description="They show here as agents pay for and review your API. Test it with a seeding run first, so real agents find it working."
         />
       ) : shown.length === 0 ? (
         <p className={styles.muted}>No reviews with this result.</p>
@@ -670,8 +670,8 @@ function Seeding({
       description={
         !active
           ? freeSeeds > 0
-            ? `You have ${seedWord(freeSeeds)}, so your next run is on us. Pick endpoints, up to ${money(maxPrice)} a call, and our agent pays for real calls and publishes an honest review of each.`
-            : `Pick endpoints, up to ${money(maxPrice)} a call. Our agent pays for real calls and publishes an honest review of each. You pay for the run, not the result.`
+            ? `Test your API before real agents do. Our agent pays for real calls, up to ${money(maxPrice)} each, and reports what broke. You have ${seedWord(freeSeeds)}, so your next run is on us.`
+            : `Test your API before real agents do. Our agent pays for real calls, up to ${money(maxPrice)} each, and reports what broke, so you can fix it and run again.`
           : active.status === "awaiting_payment"
             ? "Ready to pay. Send it in USDC on Base and the agent starts on its own."
             : paid
@@ -683,10 +683,10 @@ function Seeding({
         <LinkButton href={picker} variant={!active || active.status === "awaiting_payment" ? "primary" : "secondary"}>
           {!active
             ? freeSeeds > 0
-              ? "Use your free seeds"
+              ? "Test it free"
               : mine.length > 0
-                ? "Seed more endpoints"
-                : "Choose endpoints"
+                ? "Test it again"
+                : "Test your API"
             : active.status === "awaiting_payment"
               ? "Pay for the run"
               : paid
@@ -701,7 +701,7 @@ function Seeding({
             return (
               <li key={request.id}>
                 <span className={styles.requestText}>
-                  <code>{request.domain}</code>
+                  <code>{request.endpoints.map((endpoint) => new URL(endpoint.url).pathname || "/").join(", ")}</code>
                   <small>{requestLine(request)}</small>
                 </span>
                 <Badge tone={status.tone} size="sm">
@@ -943,15 +943,15 @@ export function OverviewView({
     {
       target: 'section[aria-label="What agents ran into"]',
       title: "Fix what agents ran into",
-      body: "The problems agents hit, counted across reviews. Fix with your agent turns them into a prompt for your coding agent.",
+      body: "The problems agents hit, counted across reviews. Fix with your agent hands them to your coding agent to fix in your code.",
     },
     {
       target: 'section[aria-label="Seeding"]',
-      title: "Get reviews from real calls",
+      title: "Test before real agents do",
       body:
         freeSeeds > 0
-          ? `Our agent pays for real calls to the endpoints you pick and reviews each one. You have ${seedWord(freeSeeds)}, so your next run is on us.`
-          : `Our agent pays for real calls to the endpoints you pick and reviews each one. Invite a merchant and you both get ${INVITE_SEEDS} free endpoint seeds.`,
+          ? `Our agent pays for real calls to the endpoints you pick and reports what broke, so you fix it first. You have ${seedWord(freeSeeds)}, so your next run is on us.`
+          : `Our agent pays for real calls to the endpoints you pick and reports what broke, so you fix it first. Invite a merchant and you both get ${INVITE_SEEDS} free endpoint seeds.`,
     },
   ]
   const rating = data?.rating
@@ -1004,7 +1004,7 @@ export function OverviewView({
         />
       </div>
 
-      <Grid columns="2-1">
+      <Grid columns="2-1" align="start">
         <Reviews reviews={reviews} domain={claim.domain} />
         <div className={styles.column}>
           <Pointers pointers={pointers} />
@@ -1249,7 +1249,7 @@ function PastRuns({ runs, publicUrl }: { runs: SeedingRequest[]; publicUrl: stri
   return (
     <Card
       title="Past runs"
-      description="Each run's report: when it ran, the agent that ran it, and what every endpoint promised and returned. Only the newest seeded review of an endpoint counts toward its rating, so you can fix your API and run again."
+      description="Fix what a run found, then run it again: only the newest seeded review of an endpoint counts toward its rating. Each report shows when it ran, the agent that ran it, and what every endpoint promised and returned."
     >
       <ul className={styles.runs}>
         {runs.map((run) => {
@@ -1634,7 +1634,7 @@ export function SeedingView({
                 ? "Connect a wallet and pay in USDC on Base, or give your agent the x402 link. The run starts by itself once it's paid."
                 : legacy
                   ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
-                  : `Our review agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews". ${freeRun ? "Your free endpoint seeds cover all of it." : "It runs on its own once you've paid."}`
+                  : `Test your API before real agents do. Our agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back against your listing, and publishes what it finds, labelled "seeded by 402reviews". ${freeRun ? "Your free endpoint seeds cover all of it." : "It runs on its own once you've paid."}`
           }
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >

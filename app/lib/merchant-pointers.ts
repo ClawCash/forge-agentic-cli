@@ -49,7 +49,7 @@ export function pointersFor(
   if (total === 0) {
     out.push({
       tone: "info",
-      text: "No reviews yet. Request seeding to get your first ones from real paid calls.",
+      text: "No reviews yet. Test your API with a seeding run, and fix what it finds before real agents call it.",
     })
     return out
   }

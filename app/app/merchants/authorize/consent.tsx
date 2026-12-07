@@ -191,7 +191,7 @@ export function Consent({
               </p>
             )}
             <p className={styles.fine}>
-              You can disconnect {app} any time under Connect your agent on your dashboard.
+              You can disconnect {app} any time under Fix with your agent on your dashboard.
             </p>
           </motion.div>
         )}

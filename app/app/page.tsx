@@ -376,13 +376,13 @@ const PROVIDER_POINTS = [
   },
   {
     icon: Sprout,
-    title: "Request seeding",
-    line: "Pick endpoints and pay in USDC. Our agent pays for real calls and publishes an honest review of each, whatever it finds.",
+    title: "Test before real agents do",
+    line: "Pick endpoints and our agent pays for real calls, checks them against your listing and publishes what it finds, so you can fix it first.",
   },
   {
     icon: Plug,
-    title: "Connect your coding agent",
-    line: "Give Claude Code, Codex or Cursor the feedback over MCP and let it fix what agents ran into.",
+    title: "Fix it with your coding agent",
+    line: "Give Claude Code, Codex or Cursor what agents and our test runs found, over MCP, and let it fix your API.",
   },
 ]
 
