@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { BASE, priceUsd } from "../v1/chains.ts"
 import { SEED_CALLS_PER_ENDPOINT, usdcAtomic } from "../v1/seeding.ts"
-import type { ApiReviewStore, SeedingRequest } from "../v1/store.ts"
+import type { ApiReviewStore, SeedingCall, SeedingRequest } from "../v1/store.ts"
 import { locate, type ReadTerms } from "../v1/terms.ts"
 import { TASKS } from "../v1/routes.ts"
 import { FAILURE_REASONS } from "./agent.ts"
@@ -31,12 +31,16 @@ export interface SeedingToolDeps {
   fetchPublic: (url: string, init?: RequestInit) => Promise<Response>
   // What the seeding wallet may pay for calls in one day, in dollars.
   dailyCapUsd: number
+  // The seeding wallet's USDC on Base, in dollars; null when unknown.
+  balanceUsd?: () => Promise<number | null>
   // Reaches the reviews API; tests pass the app itself.
   apiFetch?: typeof fetch
   now?: () => Date
 }
 
-export type ToolOutput = { text: string; isError?: boolean }
+// `hold` pauses the run: the seeding wallet couldn't pay, so the job goes
+// back on the queue and continues once the wallet is topped up.
+export type ToolOutput = { text: string; isError?: boolean; hold?: string }
 
 const BODY_SHOWN = 20_000
 const PAGE_SHOWN = 30_000
@@ -51,6 +55,14 @@ const refuse = (message: string): ToolOutput => ({
   text: message,
   isError: true,
 })
+const SHORT =
+  "The seeding wallet doesn't have enough USDC for this call, so nothing was paid. This isn't the endpoint's fault: don't review it or report a failure for it. Stop now and reply with a one-line summary; the run continues on its own once the wallet is topped up."
+const shortOf = (hold: string): ToolOutput => ({ ...refuse(SHORT), hold })
+const isShort = (text: unknown) => /insufficient.?funds|insufficient.?balance/i.test(JSON.stringify(text ?? ""))
+
+// A call the seller turned away unpaid cost nothing, so it doesn't use up
+// one of the endpoint's calls.
+const counts = (call: SeedingCall) => !(call.status === 402 && !call.transaction)
 
 // The response body as text the agent can read: pretty JSON when it parses.
 function readable(bytes: Buffer, type: string | null, limit: number) {
@@ -115,7 +127,7 @@ export function seedingTools(deps: SeedingToolDeps) {
           quoted_price_usd: endpoint.priceUsd,
           calls_left:
             SEED_CALLS_PER_ENDPOINT -
-            calls.filter((call) => call.url === endpoint.url).length,
+            calls.filter((call) => call.url === endpoint.url && counts(call)).length,
           advertised_fields: terms?.advertised ?? [],
           pays_on_base: Boolean(
             terms?.accepts.some((accept) => accept.network === BASE)
@@ -146,7 +158,7 @@ export function seedingTools(deps: SeedingToolDeps) {
       return refuse("method is GET, POST, PUT, PATCH or DELETE")
     }
     const calls = await deps.store.seedingCalls(job.id)
-    if (calls.filter((call) => call.url === endpoint.url).length >= SEED_CALLS_PER_ENDPOINT) {
+    if (calls.filter((call) => call.url === endpoint.url && counts(call)).length >= SEED_CALLS_PER_ENDPOINT) {
       return refuse(`No calls left for this endpoint: each gets ${SEED_CALLS_PER_ENDPOINT}. Review it from the calls you made.`)
     }
     const spent = await deps.store.seedingSpendSince(new Date(now().getTime() - DAY_MS))
@@ -167,6 +179,10 @@ export function seedingTools(deps: SeedingToolDeps) {
     const price = Math.min(...onBase)
     if (price > endpoint.priceUsd + 1e-9) {
       return refuse(`The price rose to $${price} a call, above the $${endpoint.priceUsd} the provider was quoted. Not paid. Use report_failure with reason other and say so.`)
+    }
+    const balance = (await deps.balanceUsd?.()) ?? null
+    if (balance !== null && balance + 1e-9 < price) {
+      return shortOf(`it has $${balance.toFixed(2)}, a call to ${endpoint.url} needs $${price}`)
     }
 
     const target = new URL(endpoint.url)
@@ -231,6 +247,13 @@ export function seedingTools(deps: SeedingToolDeps) {
       priceUsd: transaction ? price : null,
       error: null,
     })
+    // The seller says our wallet couldn't cover the payment.
+    if (response.status === 402 && !transaction) {
+      const terms = decodeTerms(response.headers.get("payment-required"))
+      if (isShort(terms?.error ?? terms)) {
+        return shortOf(`the seller refused a payment to ${endpoint.url} for insufficient funds`)
+      }
+    }
     const shown = readable(bytes, contentType, BODY_SHOWN)
     return ok({
       call_id: id,
@@ -367,6 +390,10 @@ export function seedingTools(deps: SeedingToolDeps) {
       return refuse("This endpoint already has its review.")
     }
     const detail = String(input.detail ?? "").trim().slice(0, 200)
+    // Our wallet running dry isn't the endpoint's failure.
+    if (reason === "payment_failed_not_charged" && isShort(detail)) {
+      return shortOf(`the agent reported ${endpoint.url} failing for insufficient funds`)
+    }
     await deps.store.saveSeedingResult({
       id: `sres_${randomUUID()}`,
       requestId: job.id,

@@ -111,6 +111,7 @@ export interface AdminStats {
       paid_at?: string | null
       payment_transaction?: string | null
       results?: { url: string; outcome: string; review_id: string | null; detail: string | null }[]
+      error?: string | null
       created_at: string
     }[]
   }

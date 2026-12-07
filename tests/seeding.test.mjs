@@ -49,7 +49,7 @@ function job(endpoints = [{ url: CHEAP, priceUsd: 0.01 }]) {
 
 // The real reviews API in memory, a reviewer key for the seeding account,
 // and a seeding wallet that signs in for real but pays through a fake.
-async function setup({ dailyCapUsd = 20 } = {}) {
+async function setup({ dailyCapUsd = 20, balanceUsd } = {}) {
   const ctx = { priceNow: "10000", paid: [] }
   const store = memoryApiReviewStore()
   const inbox = []
@@ -93,11 +93,12 @@ async function setup({ dailyCapUsd = 20 } = {}) {
   const paying = (maxAtomic) => ({
     fetch: async (url, init) => {
       ctx.paid.push({ url, maxAtomic, method: init.method, body: init.body })
+      if (ctx.reply) return ctx.reply()
       return new Response(JSON.stringify({ results: [1, 2, 3] }), {
         headers: { "content-type": "application/json; charset=utf-8" },
       })
     },
-    settlement: () => ({ transaction: TX }),
+    settlement: () => (ctx.reply ? null : { transaction: TX }),
   })
   const run = seedingTools({
     store,
@@ -109,6 +110,7 @@ async function setup({ dailyCapUsd = 20 } = {}) {
     fetchPublic: async () =>
       new Response("<h1>Source</h1>", { headers: { "content-type": "text/html" } }),
     dailyCapUsd,
+    balanceUsd,
     apiFetch: appFetch,
   })
   return Object.assign(ctx, { store, run, address })
@@ -321,4 +323,194 @@ test("a run that gets nowhere is marked failed, for a refund", async () => {
   assert.equal(failed.status, "failed")
   assert.match(failed.error, /budget_reached/)
   assert.equal(mails.length, 0)
+})
+
+test("a wallet too short to pay holds the run instead of failing the endpoint", async () => {
+  const ctx = await setup({ balanceUsd: async () => 0.005 })
+  const request = job()
+  await ctx.store.insertSeedingRequest(request)
+  const short = await ctx.run(request, "paid_call", { url: CHEAP, method: "GET", reason: "1" })
+  assert.equal(short.isError, true)
+  assert.match(short.hold, /\$0\.01/)
+  assert.match(short.text, /don't review it or report a failure/)
+  // Nothing was paid or recorded.
+  assert.equal(ctx.paid.length, 0)
+  assert.equal((await ctx.store.seedingCalls(request.id)).length, 0)
+
+  // An agent that reports it anyway doesn't fail the endpoint either.
+  const reported = await ctx.run(request, "report_failure", {
+    url: CHEAP,
+    reason: "payment_failed_not_charged",
+    detail: "Paid call returned 402 with error insufficient_funds",
+  })
+  assert.ok(reported.hold)
+  assert.equal((await ctx.store.seedingResults([request.id])).length, 0)
+})
+
+test("a seller refusing our payment for insufficient funds holds the run, and the call doesn't count", async () => {
+  const ctx = await setup()
+  const request = job()
+  await ctx.store.insertSeedingRequest(request)
+  const header = Buffer.from(JSON.stringify({ x402Version: 2, error: "insufficient_funds", accepts: [] })).toString("base64")
+  ctx.reply = () => new Response("{}", { status: 402, headers: { "payment-required": header } })
+  const refused = await ctx.run(request, "paid_call", { url: CHEAP, method: "GET", reason: "1" })
+  assert.ok(refused.hold)
+  delete ctx.reply
+  const listed = JSON.parse((await ctx.run(request, "get_job", {})).text)
+  assert.equal(listed.endpoints[0].calls_left, 3)
+})
+
+test("the queue waits for the wallet, tells the admin once, then runs", async () => {
+  const store = memoryApiReviewStore()
+  const request = job([{ url: CHEAP, priceUsd: 1 }])
+  await store.insertSeedingRequest(request)
+  let balance = 0.5
+  const notices = []
+  const client = fakeClient([
+    { id: "e1", type: "agent.custom_tool_use", name: "get_job", input: {} },
+    { id: "e2", type: "session.status_idle", stop_reason: { type: "end_turn" } },
+  ])
+  const worker = seedingWorker({
+    store,
+    client,
+    agentId: "a",
+    environmentId: "e",
+    runTool: async () => ({ text: "{}" }),
+    notify: async (subject, text) => notices.push({ subject, text }),
+    balanceUsd: async () => balance,
+    walletAddress: "0xseed",
+  })
+  await worker.tick()
+  await worker.tick()
+  const waiting = await store.seedingRequest(request.id)
+  assert.equal(waiting.status, "queued")
+  assert.match(waiting.error, /has \$0\.50, this run needs up to \$3\.00/)
+  assert.equal(client.created.length, 0)
+  assert.equal(notices.length, 1)
+  assert.match(notices[0].subject, /Seeding paused: api.example.com/)
+  assert.match(notices[0].text, /0xseed/)
+
+  balance = 5
+  await worker.tick()
+  assert.equal(client.created.length, 1)
+  // It ran: this agent reviewed nothing, so the run ends failed, not waiting.
+  const ran = await store.seedingRequest(request.id)
+  assert.equal(ran.status, "failed")
+  assert.match(ran.error, /^stopped: end_turn/)
+})
+
+test("a run the wallet runs dry on goes back on the queue and resumes in a new session", async () => {
+  const store = memoryApiReviewStore()
+  const request = job([
+    { url: CHEAP, priceUsd: 0.01 },
+    { url: OTHER, priceUsd: 1 },
+  ])
+  await store.insertSeedingRequest(request)
+  const mails = []
+  const notices = []
+  let script = [
+    { id: "e1", type: "agent.custom_tool_use", name: "submit_review", input: { url: CHEAP } },
+    { id: "e2", type: "agent.custom_tool_use", name: "paid_call", input: { url: OTHER } },
+    { id: "e3", type: "session.status_idle", stop_reason: { type: "end_turn" } },
+  ]
+  const created = []
+  const sent = []
+  const client = {
+    beta: {
+      sessions: {
+        create: async (params) => {
+          created.push(params)
+          return { id: `sesn_${created.length}` }
+        },
+        retrieve: async () => ({ usage: { list_cost: { amount: "50", currency: "USD" } } }),
+        events: {
+          send: async (_id, body) => sent.push(...body.events),
+          list: async function* () {},
+          stream: async () =>
+            (async function* () {
+              for (const event of script) yield event
+            })(),
+        },
+      },
+    },
+  }
+  let funded = false
+  const worker = seedingWorker({
+    store,
+    client,
+    agentId: "a",
+    environmentId: "e",
+    runTool: async (current, name, input) => {
+      if (name === "submit_review" || (name === "paid_call" && funded)) {
+        await store.saveSeedingResult({ id: `r_${input.url}`, requestId: current.id, url: input.url, outcome: "reviewed", reviewId: `rev_${input.url}`, detail: null })
+        return { text: "{}" }
+      }
+      if (name === "paid_call") return { text: "short", isError: true, hold: "it has $0.40, a call needs $1" }
+      return { text: "{}" }
+    },
+    notify: async (subject, text) => notices.push({ subject, text }),
+    sendEmail: async (to, subject) => mails.push(subject),
+    balanceUsd: async () => (funded ? 10 : 3.5),
+  })
+
+  await worker.tick()
+  const paused = await store.seedingRequest(request.id)
+  assert.equal(paused.status, "queued")
+  assert.equal(paused.sessionId, null)
+  assert.equal(paused.costUsd, 0.5)
+  assert.match(paused.error, /Waiting for the seeding wallet: it has \$0.40/)
+  // The review stays; the unpaid endpoint isn't marked as anything.
+  assert.deepEqual((await store.seedingResults([request.id])).map((r) => [r.url, r.outcome]), [[CHEAP, "reviewed"]])
+  assert.equal(mails.length, 0)
+  assert.match(notices[0].text, /1 of 2 endpoints reviewed/)
+
+  funded = true
+  script = [
+    { id: "f1", type: "agent.custom_tool_use", name: "paid_call", input: { url: OTHER } },
+    { id: "f2", type: "session.status_idle", stop_reason: { type: "end_turn" } },
+  ]
+  await worker.tick()
+  assert.equal(created.length, 2)
+  assert.equal(sent.filter((e) => e.type === "user.message").length, 2)
+  const done = await store.seedingRequest(request.id)
+  assert.equal(done.status, "done")
+  assert.equal(done.sessionId, "sesn_2")
+  assert.equal(done.costUsd, 1)
+  assert.deepEqual(
+    (await store.seedingResults([request.id])).map((r) => r.outcome).sort(),
+    ["reviewed", "reviewed"]
+  )
+  assert.equal(mails.length, 1)
+})
+
+test("retrying a finished run starts a new session for the endpoints it didn't review", async () => {
+  const store = memoryApiReviewStore()
+  const request = { ...job([{ url: CHEAP, priceUsd: 0.01 }, { url: OTHER, priceUsd: 0.01 }]), status: "done", sessionId: "sesn_old", costUsd: 0.4 }
+  await store.insertSeedingRequest(request)
+  await store.saveSeedingResult({ id: "r1", requestId: request.id, url: CHEAP, outcome: "reviewed", reviewId: "rev_1", detail: null })
+  await store.saveSeedingResult({ id: "r2", requestId: request.id, url: OTHER, outcome: "failed", reviewId: null, detail: "payment_failed_not_charged: insufficient_funds" })
+  await store.setSeedingStatus(request.id, "queued")
+  const client = fakeClient([
+    { id: "e1", type: "agent.custom_tool_use", name: "get_job", input: {} },
+    { id: "e2", type: "session.status_idle", stop_reason: { type: "end_turn" } },
+  ])
+  const seen = []
+  const worker = seedingWorker({
+    store,
+    client,
+    agentId: "a",
+    environmentId: "e",
+    runTool: async (current) => {
+      seen.push((await store.seedingResults([current.id])).map((r) => r.outcome))
+      return { text: "{}" }
+    },
+  })
+  await worker.tick()
+  assert.equal(client.created.length, 1)
+  assert.equal(client.sent[0].type, "user.message")
+  // Only the review was kept when the agent looked.
+  assert.deepEqual(seen[0], ["reviewed"])
+  const after = await store.seedingRequest(request.id)
+  assert.equal(after.sessionId, "sesn_test")
+  assert.equal(after.costUsd, 1.63)
 })

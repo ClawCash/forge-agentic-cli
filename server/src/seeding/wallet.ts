@@ -1,9 +1,9 @@
 import { ExactEvmScheme } from "@x402/evm/exact/client"
 import { createSIWxClientExtension } from "@x402/extensions/sign-in-with-x"
 import { wrapFetchWithPayment, x402Client, x402HTTPClient } from "@x402/fetch"
-import type { Hex } from "viem"
+import { createPublicClient, erc20Abi, http, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
-import { BASE } from "../v1/chains.ts"
+import { BASE, USDC_BASE } from "../v1/chains.ts"
 import type { Payer } from "./tools.ts"
 
 // The seeding wallet: pays x402 calls in USDC on Base, and signs in to file
@@ -50,4 +50,23 @@ export function seedingWallet(privateKey: string, fetcher: typeof fetch = fetch)
     proving: wrapFetchWithPayment(fetcher, httpClient(0n)),
   }
   return { address: account.address.toLowerCase(), payer }
+}
+
+// What a wallet holds in USDC on Base, in dollars. Null when the chain
+// can't be read, so a flaky RPC never stops a run on its own.
+export function usdcBalance(address: string, rpcUrl = "https://base-rpc.publicnode.com") {
+  const client = createPublicClient({ transport: http(rpcUrl) })
+  return async (): Promise<number | null> => {
+    try {
+      const atomic = await client.readContract({
+        address: USDC_BASE,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [address as Hex],
+      })
+      return Number(atomic) / 1e6
+    } catch {
+      return null
+    }
+  }
 }

@@ -386,7 +386,19 @@ function SeedingQueue({ merchants, now }: { merchants: Merchants; now: number })
                   ))}
                 </ul>
               )}
-              <SeedingActions id={request.id} status={request.status} />
+              {request.status === "queued" && request.error && (
+                <p className={styles.muted}>{request.error}</p>
+              )}
+              <SeedingActions
+                id={request.id}
+                status={request.status}
+                unfinished={request.endpoints.some(
+                  (endpoint) =>
+                    !request.results?.some(
+                      (result) => result.url === endpoint.url && result.outcome === "reviewed"
+                    )
+                )}
+              />
             </li>
           ))}
         </ul>

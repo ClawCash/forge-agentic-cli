@@ -524,9 +524,10 @@ export function adminRoutes(deps: {
           seeded_reviews: reviewsOn.get(claim.domain)?.seeded ?? 0,
           seeding: latestSeeding.get(claim.domain)?.status ?? null,
         })),
-        seeding_requests: seeding.map((request) =>
-          seedingView(request, seedingResults)
-        ),
+        seeding_requests: seeding.map((request) => ({
+          ...seedingView(request, seedingResults),
+          error: request.error ?? null,
+        })),
       },
     })
   })

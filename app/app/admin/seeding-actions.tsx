@@ -5,9 +5,18 @@ import { useState } from "react"
 import { Button } from "@/components/arc/button/button"
 import styles from "./views.module.css"
 
-// Moves a merchant's seeding request: runs a free one, retries a failed run,
-// marks an old free one seeded or declined, or reopens it.
-export function SeedingActions({ id, status }: { id: string; status: string }) {
+// Moves a merchant's seeding request: runs a free one, retries a failed run
+// or the endpoints a finished one didn't review, marks an old free one seeded
+// or declined, or reopens it.
+export function SeedingActions({
+  id,
+  status,
+  unfinished = false,
+}: {
+  id: string
+  status: string
+  unfinished?: boolean
+}) {
   const router = useRouter()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -43,6 +52,8 @@ export function SeedingActions({ id, status }: { id: string; status: string }) {
         </>
       ) : status === "failed" ? (
         button("queued", "Retry run")
+      ) : status === "done" && unfinished ? (
+        button("queued", "Retry the rest", "secondary")
       ) : status === "seeded" || status === "declined" ? (
         button("open", "Reopen", "ghost")
       ) : null}

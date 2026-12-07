@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type Anthropic from "@anthropic-ai/sdk"
 import type { Notify, SendEmail } from "../v1/accounts.ts"
+import { SEED_CALLS_PER_ENDPOINT } from "../v1/seeding.ts"
 import type { ApiReviewStore, SeedingRequest } from "../v1/store.ts"
 import type { ToolOutput } from "./tools.ts"
 
@@ -22,6 +23,10 @@ export interface SeedingWorkerDeps {
   sendEmail?: SendEmail | null
   // The session's spend cap, per endpoint in the request.
   budgetPerEndpointUsd?: number
+  // The seeding wallet's USDC on Base, in dollars; null when unknown. A run
+  // waits on the queue until the wallet can pay for all its calls.
+  balanceUsd?: () => Promise<number | null>
+  walletAddress?: string
   timeoutMs?: number
   pollMs?: number
   siteUrl?: string
@@ -44,6 +49,10 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
   const sessions = deps.client.beta.sessions
   let busy = false
   let timer: ReturnType<typeof setInterval> | null = null
+  // Why a run's wallet came up short mid-run, by request.
+  const held = new Map<string, string>()
+  // Requests we already told the admin are waiting on the wallet.
+  const warned = new Set<string>()
 
   async function answer(job: SeedingRequest, sessionId: string, event: {
     id: string
@@ -51,6 +60,7 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
     input: Record<string, unknown>
   }) {
     const output = await deps.runTool(job, event.name, event.input ?? {})
+    if (output.hold && !held.has(job.id)) held.set(job.id, output.hold)
     await sessions.events.send(sessionId, {
       events: [
         {
@@ -146,7 +156,76 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
     return "timeout"
   }
 
+  // What a session cost at list price, in dollars.
+  async function sessionCost(sessionId: string | null) {
+    if (!sessionId) return null
+    const session = await sessions.retrieve(sessionId).catch(() => null)
+    const cents = session?.usage?.list_cost?.amount
+    return cents ? Number(cents) / 100 : null
+  }
+
+  const plus = (a: number | null, b: number | null) =>
+    a === null && b === null ? null : Math.round(((a ?? 0) + (b ?? 0)) * 100) / 100
+
+  // Every call the endpoints still to review may need, in dollars.
+  async function needUsd(job: SeedingRequest) {
+    const results = await deps.store.seedingResults([job.id])
+    const reviewed = new Set(
+      results.filter((result) => result.outcome === "reviewed").map((result) => result.url)
+    )
+    return job.endpoints
+      .filter((endpoint) => !reviewed.has(endpoint.url))
+      .reduce((sum, endpoint) => sum + SEED_CALLS_PER_ENDPOINT * endpoint.priceUsd, 0)
+  }
+
+  // Why the seeding wallet can't cover a run, or null when it can (or when
+  // its balance can't be read).
+  async function shortfall(job: SeedingRequest) {
+    const balance = (await deps.balanceUsd?.()) ?? null
+    if (balance === null) return null
+    const need = await needUsd(job)
+    return balance + 1e-9 < need
+      ? `it has $${balance.toFixed(2)}, this run needs up to $${need.toFixed(2)}`
+      : null
+  }
+
+  // Puts a run the seeding wallet can't cover back on the queue. It starts
+  // again in a new session, keeping its reviews, once the wallet holds enough.
+  async function pause(job: SeedingRequest, why: string, costUsd: number | null) {
+    const updated = await deps.store.changeSeedingRequest(
+      job.id,
+      {
+        status: "queued",
+        sessionId: null,
+        startedAt: null,
+        costUsd,
+        error: `Waiting for the seeding wallet: ${why}`,
+      },
+      ["running"]
+    )
+    if (!warned.has(job.id)) {
+      warned.add(job.id)
+      const reviewed = (await deps.store.seedingResults([job.id])).filter(
+        (result) => result.outcome === "reviewed"
+      ).length
+      await deps
+        .notify?.(
+          `Seeding paused: ${job.domain}`,
+          [
+            `The seeding wallet${deps.walletAddress ? ` ${deps.walletAddress}` : ""} is short: ${why}.`,
+            `Top it up with USDC on Base and the run continues on its own. ${reviewed} of ${job.endpoints.length} endpoints reviewed so far.`,
+          ].join("\n")
+        )
+        .catch((error: Error) => console.error(`seeding notice failed: ${error.message}`))
+    }
+    return updated
+  }
+
   async function finish(job: SeedingRequest, reason: StopReason, sessionId: string | null) {
+    const hold = held.get(job.id)
+    held.delete(job.id)
+    if (hold) return pause(job, hold, plus(job.costUsd, await sessionCost(sessionId)))
+    warned.delete(job.id)
     const results = await deps.store.seedingResults([job.id])
     const byUrl = new Map(results.map((result) => [result.url, result]))
     const why =
@@ -172,12 +251,8 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
     const final = await deps.store.seedingResults([job.id])
     const reviewed = final.filter((result) => result.outcome === "reviewed")
     const failed = final.filter((result) => result.outcome === "failed")
-    let costUsd: number | null = null
-    if (sessionId) {
-      const session = await sessions.retrieve(sessionId).catch(() => null)
-      const cents = session?.usage?.list_cost?.amount
-      costUsd = cents ? Number(cents) / 100 : null
-    }
+    // Earlier sessions of a paused or retried run count too.
+    const costUsd = plus(job.costUsd, await sessionCost(sessionId))
     // Done when the agent got through the job; failed when nothing came of it
     // on our side, which is what a refund covers.
     const status = reviewed.length + failed.length > 0 ? "done" : "failed"
@@ -237,11 +312,15 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
     return updated
   }
 
-  async function runJob(job: SeedingRequest) {
-    let sessionId = job.sessionId
+  // A run cut off by a restart resumes its session. Any other run starts a
+  // new one, so a retried or paused run doesn't wake an agent that already
+  // stopped, and the endpoints it didn't review are tried again.
+  async function runJob(job: SeedingRequest, resume = false) {
+    let sessionId = resume ? job.sessionId : null
     try {
       let kickoff = false
       if (!sessionId) {
+        if (!resume) await deps.store.dropUnreviewedResults(job.id)
         const cents = Math.max(
           50,
           Math.round(budgetPerEndpoint * 100 * Math.max(1, job.endpoints.length))
@@ -257,7 +336,7 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
           },
         })
         sessionId = session.id
-        await deps.store.changeSeedingRequest(job.id, { sessionId }, ["running"])
+        await deps.store.changeSeedingRequest(job.id, { sessionId, error: null }, ["running"])
         kickoff = true
       }
       const reason = await drive(job, sessionId, kickoff)
@@ -274,8 +353,19 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
     try {
       // A run cut off by a restart picks up its session where it left off.
       const [stale] = await deps.store.seedingRequests({ status: "running" })
-      const job = stale ?? (await deps.store.claimNextSeeding(now()))
-      if (job) await runJob(job)
+      if (stale) {
+        await runJob(stale, true)
+        return
+      }
+      const job = await deps.store.claimNextSeeding(now())
+      if (!job) return
+      // The queue waits until the wallet can pay for the run's calls.
+      const short = await shortfall(job)
+      if (short) {
+        await pause(job, short, job.costUsd)
+        return
+      }
+      await runJob(job)
     } catch (error) {
       console.error(`seeding worker: ${(error as Error).message}`)
     } finally {

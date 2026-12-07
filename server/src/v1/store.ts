@@ -9,6 +9,7 @@ import {
   isNull,
   like,
   lt,
+  ne,
   notInArray,
   or,
   sql,
@@ -305,6 +306,8 @@ export interface ApiReviewStore {
   // One result per endpoint and run; saving again replaces it.
   saveSeedingResult(result: Omit<SeedingResult, "createdAt">): Promise<void>
   seedingResults(requestIds: string[]): Promise<SeedingResult[]>
+  // Clears a request's results except its reviews, so a retry runs the rest.
+  dropUnreviewedResults(requestId: string): Promise<void>
   getProfiles(domains: string[]): Promise<Map<string, ServiceProfile>>
   saveProfile(profile: ServiceProfile): Promise<void>
   savePending(pending: PendingReview): Promise<void>
@@ -962,6 +965,16 @@ export async function postgresApiReviewStore(
             .select()
             .from(seedingResults)
             .where(inArray(seedingResults.requestId, requestIds)),
+    async dropUnreviewedResults(requestId) {
+      await db
+        .delete(seedingResults)
+        .where(
+          and(
+            eq(seedingResults.requestId, requestId),
+            ne(seedingResults.outcome, "reviewed")
+          )
+        )
+    },
     async setSeedingStatus(id, status) {
       const [row] = await db
         .update(seedingRequests)
@@ -1439,6 +1452,12 @@ export function memoryApiReviewStore(): ApiReviewStore {
     },
     seedingResults: async (requestIds) =>
       seedingResultRows.filter((row) => requestIds.includes(row.requestId)),
+    async dropUnreviewedResults(requestId) {
+      for (let i = seedingResultRows.length - 1; i >= 0; i--) {
+        const row = seedingResultRows[i]
+        if (row.requestId === requestId && row.outcome !== "reviewed") seedingResultRows.splice(i, 1)
+      }
+    },
     async setSeedingStatus(id, status) {
       const request = seeding.find((row) => row.id === id)
       if (!request) return null

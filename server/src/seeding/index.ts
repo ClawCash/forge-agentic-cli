@@ -4,7 +4,7 @@ import { SEED_WALLETS } from "../v1/seed.ts"
 import type { ApiReviewStore } from "../v1/store.ts"
 import { assertPublicHttps, type ReadTerms } from "../v1/terms.ts"
 import { seedingTools } from "./tools.ts"
-import { seedingWallet } from "./wallet.ts"
+import { seedingWallet, usdcBalance } from "./wallet.ts"
 import { seedingWorker } from "./worker.ts"
 
 // Follows up to 3 redirects, checking each hop is a public https address.
@@ -47,6 +47,7 @@ export function seedingFromEnv(
     return null
   }
   const wallet = seedingWallet(needed.SEED_WALLET_PRIVATE_KEY as string)
+  const balanceUsd = usdcBalance(wallet.address, env.BASE_RPC_URL)
   if (!SEED_WALLETS.has(wallet.address)) {
     console.error(
       `seeding agent is off: its wallet ${wallet.address} isn't on the public seed-wallet list in server/src/v1/seed.ts, so its reviews wouldn't be labelled as seeded`
@@ -61,6 +62,7 @@ export function seedingFromEnv(
     reviewerKey: needed.SEED_REVIEWER_KEY as string,
     fetchPublic,
     dailyCapUsd: Number(env.SEED_DAILY_CAP_USD ?? 20),
+    balanceUsd,
   })
   console.log(`seeding agent is on, paying from ${wallet.address}`)
   return seedingWorker({
@@ -72,5 +74,7 @@ export function seedingFromEnv(
     notify: deps.notify,
     sendEmail: deps.sendEmail,
     budgetPerEndpointUsd: Number(env.SEED_BUDGET_PER_ENDPOINT_USD ?? 2),
+    balanceUsd,
+    walletAddress: wallet.address,
   })
 }
