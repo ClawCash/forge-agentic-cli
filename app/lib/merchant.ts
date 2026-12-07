@@ -4,6 +4,10 @@ import { SERVER_API_URL } from "@/lib/links"
 // httpOnly cookie, so the token never reaches the page's scripts.
 
 export const MERCHANT_COOKIE = "merchant_session"
+// An invite code from a link, kept through sign-in.
+export const INVITE_COOKIE = "merchant_invite"
+export const INVITE_CODE = /^[A-HJ-NP-Z2-9]{8}$/
+export const inviteUrl = (code: string) => `https://providers.402reviews.xyz/?invite=${code}`
 // Holds Google sign-in's state and PKCE verifier for a few minutes.
 export const GOOGLE_COOKIE = "merchant_google"
 // The provider app lives at the root of providers.402reviews.xyz (and, before
@@ -18,7 +22,9 @@ const BASE = SERVER_API_URL
 export interface SeedingRequest {
   id: string
   domain: string
-  endpoints: { url: string; price_usd: number }[]
+  // `free` marks an endpoint a free endpoint seed paid for.
+  endpoints: { url: string; price_usd: number; free?: boolean }[]
+  free_endpoints?: number
   notes: string | null
   // Paid runs: awaiting_payment, queued, running, then done or failed.
   // Requests from before paid seeding: open, then seeded or declined.
@@ -105,6 +111,8 @@ export interface EndpointScan {
   run_fee_usd: number | null
   calls_per_endpoint: number
   seeding_open: boolean
+  // Free endpoint seeds this merchant can use on the run being set up.
+  free_seeds?: number
   endpoints: FoundEndpoint[]
 }
 
@@ -145,10 +153,28 @@ export interface ProviderKeyView {
   last_used_at: string | null
 }
 
+// Someone this merchant invited: how far they got, never their email.
+export interface InviteView {
+  status: "pending" | "rewarded"
+  domain: string | null
+  created_at: string
+  rewarded_at: string | null
+}
+
 export interface MerchantMe {
   email: string
   claims: Claim[]
   provider_keys?: ProviderKeyView[]
+  tour_done?: boolean
+  // Free endpoint seeds left. Each covers an endpoint's run fee and calls.
+  free_seeds?: number
+  invite?: {
+    code: string
+    seeds_each: number
+    max_rewarded: number
+    invites: InviteView[]
+  }
+  invited?: { status: "pending" | "rewarded" } | null
   limits: {
     seed_max_price_usd: number
     seed_max_endpoints: number

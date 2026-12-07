@@ -11,6 +11,7 @@ import {
   Building2,
   CircleDashed,
   ExternalLink,
+  Gift,
   Globe,
   LayoutGrid,
   LogOut,
@@ -66,6 +67,7 @@ export type NavEntry = {
     | "add"
     | "external"
     | "connect"
+    | "invite"
     | "overview"
     | "people"
     | "providers"
@@ -79,6 +81,7 @@ const ICONS: Record<NavEntry["kind"], LucideIcon> = {
   add: Plus,
   external: ExternalLink,
   connect: Plug,
+  invite: Gift,
   overview: LayoutGrid,
   people: Users,
   providers: Building2,

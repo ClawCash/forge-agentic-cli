@@ -11,7 +11,8 @@ import {
 } from "lucide-react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useRouter } from "next/navigation"
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react"
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react"
+import { Alert } from "@/components/arc/alert/alert"
 import { AnimatedCounter } from "@/components/arc/animated-counter/animated-counter"
 import { Badge, type BadgeTone } from "@/components/arc/badge/badge"
 import { Button } from "@/components/arc/button/button"
@@ -32,6 +33,7 @@ import type { Pointer } from "@/lib/merchant-pointers"
 import { verifyPrompt } from "@/lib/merchant-prompt"
 import { act } from "./act"
 import { Checkout, type Confirm } from "./checkout"
+import { Tour, type TourStep } from "./tour"
 import styles from "./views.module.css"
 
 
@@ -58,7 +60,16 @@ function ErrorText({ children }: { children: ReactNode }) {
 
 // ---------------------------------------------------------------- Add an API
 
-export function AddView({ initial, first }: { initial: string; first: boolean }) {
+export function AddView({
+  initial,
+  first,
+  invited = false,
+}: {
+  initial: string
+  first: boolean
+  // Joined from an invite that hasn't earned its seeds yet.
+  invited?: boolean
+}) {
   const router = useRouter()
   const [domain, setDomain] = useState(initial)
   const [busy, setBusy] = useState(false)
@@ -83,6 +94,11 @@ export function AddView({ initial, first }: { initial: string; first: boolean })
       title={first ? "Claim your API" : "Add another API"}
       description="Enter the domain your API answers on. You'll prove you own it with a DNS record or a file, and claiming never changes a rating or hides a review."
     >
+      {invited && (
+        <Alert tone="info" title="You joined from an invite">
+          Verify a domain of your own with a live paid endpoint, and you and the merchant who invited you both get {INVITE_SEEDS} free endpoint seeds.
+        </Alert>
+      )}
       <Grid columns="2-1" align="start">
         <Card title="Your API's domain">
           <form onSubmit={claim} className={styles.claimForm}>
@@ -606,20 +622,42 @@ function requestLine(request: SeedingRequest) {
   return [
     when,
     count > 0 ? `${count} ${count === 1 ? "endpoint" : "endpoints"}` : null,
-    request.price_usd !== null ? `$${request.price_usd.toFixed(2)}` : null,
+    request.price_usd !== null ? priceLabel(request) : null,
   ]
     .filter(Boolean)
     .join(" · ")
 }
 
+// What a run cost: free when free endpoint seeds paid for all of it.
+function priceLabel(request: SeedingRequest) {
+  if (request.price_usd === null) return null
+  return request.price_usd === 0 && (request.free_endpoints ?? 0) > 0
+    ? "Free"
+    : `$${request.price_usd.toFixed(2)}`
+}
+
+// A run's badge. A queued run free seeds paid for in full says so.
+function statusOf(request: SeedingRequest): { label: string; tone: BadgeTone } {
+  if (request.status === "queued" && request.price_usd === 0 && (request.free_endpoints ?? 0) > 0) {
+    return { label: "Free, in queue", tone: "info" }
+  }
+  return SEED_STATUS[request.status] ?? SEED_STATUS.open
+}
+
+// Matches INVITE_SEEDS on the server.
+const INVITE_SEEDS = 5
+const seedWord = (n: number) => `${n} free endpoint seed${n === 1 ? "" : "s"}`
+
 function Seeding({
   claim,
   requests,
   maxPrice,
+  freeSeeds,
 }: {
   claim: Claim
   requests: SeedingRequest[]
   maxPrice: number
+  freeSeeds: number
 }) {
   const mine = requests.filter((request) => request.domain === claim.domain)
   const active = mine.find((request) => ACTIVE_SEEDING.includes(request.status))
@@ -631,7 +669,9 @@ function Seeding({
       title="Seeding"
       description={
         !active
-          ? `Pick endpoints, up to ${money(maxPrice)} a call. Our agent pays for real calls and publishes an honest review of each. You pay for the run, not the result.`
+          ? freeSeeds > 0
+            ? `You have ${seedWord(freeSeeds)}, so your next run is on us. Pick endpoints, up to ${money(maxPrice)} a call, and our agent pays for real calls and publishes an honest review of each.`
+            : `Pick endpoints, up to ${money(maxPrice)} a call. Our agent pays for real calls and publishes an honest review of each. You pay for the run, not the result.`
           : active.status === "awaiting_payment"
             ? "Ready to pay. Send it in USDC on Base and the agent starts on its own."
             : paid
@@ -642,9 +682,11 @@ function Seeding({
       <div className={styles.seedAsk}>
         <LinkButton href={picker} variant={!active || active.status === "awaiting_payment" ? "primary" : "secondary"}>
           {!active
-            ? mine.length > 0
-              ? "Seed more endpoints"
-              : "Choose endpoints"
+            ? freeSeeds > 0
+              ? "Use your free seeds"
+              : mine.length > 0
+                ? "Seed more endpoints"
+                : "Choose endpoints"
             : active.status === "awaiting_payment"
               ? "Pay for the run"
               : paid
@@ -655,7 +697,7 @@ function Seeding({
       {mine.length > 0 && (
         <ul className={styles.requests}>
           {mine.map((request) => {
-            const status = SEED_STATUS[request.status] ?? SEED_STATUS.open
+            const status = statusOf(request)
             return (
               <li key={request.id}>
                 <span className={styles.requestText}>
@@ -874,6 +916,8 @@ export function OverviewView({
   requests,
   publicUrl,
   maxPrice,
+  freeSeeds = 0,
+  tour = false,
 }: {
   claim: Claim
   data: ApiData | null
@@ -881,7 +925,35 @@ export function OverviewView({
   requests: SeedingRequest[]
   publicUrl: string
   maxPrice: number
+  freeSeeds?: number
+  // Shows the first-visit tour.
+  tour?: boolean
 }) {
+  const [touring, setTouring] = useState(tour)
+  const endTour = useCallback(() => {
+    setTouring(false)
+    void act("tour_done", "", {})
+  }, [])
+  const steps: TourStep[] = [
+    {
+      target: 'section[aria-label="Reviews"]',
+      title: "Every review lands here",
+      body: "When an agent pays for a call and reviews it, you see what your listing promised and what the agent actually got.",
+    },
+    {
+      target: 'section[aria-label="What agents ran into"]',
+      title: "Fix what agents ran into",
+      body: "The problems agents hit, counted across reviews. Fix with your agent turns them into a prompt for your coding agent.",
+    },
+    {
+      target: 'section[aria-label="Seeding"]',
+      title: "Get reviews from real calls",
+      body:
+        freeSeeds > 0
+          ? `Our agent pays for real calls to the endpoints you pick and reviews each one. You have ${seedWord(freeSeeds)}, so your next run is on us.`
+          : `Our agent pays for real calls to the endpoints you pick and reviews each one. Invite a merchant and you both get ${INVITE_SEEDS} free endpoint seeds.`,
+    },
+  ]
   const rating = data?.rating
   const reviews = data?.reviews ?? []
   const ms = rating?.typical_latency_ms ?? null
@@ -936,9 +1008,10 @@ export function OverviewView({
         <Reviews reviews={reviews} domain={claim.domain} />
         <div className={styles.column}>
           <Pointers pointers={pointers} />
-          <Seeding claim={claim} requests={requests} maxPrice={maxPrice} />
+          <Seeding claim={claim} requests={requests} maxPrice={maxPrice} freeSeeds={freeSeeds} />
         </div>
       </Grid>
+      {touring && <Tour steps={steps} onDone={endTour} />}
 
     </Page>
   )
@@ -1133,7 +1206,9 @@ function RunReport({ request, publicUrl }: { request: SeedingRequest; publicUrl:
           <div>
             <dt>Paid</dt>
             <dd>
-              {money(request.price_usd)} USDC
+              {request.price_usd === 0 && (request.free_endpoints ?? 0) > 0
+                ? `Free, with ${seedWord(request.free_endpoints ?? 0)}`
+                : `${money(request.price_usd)} USDC${(request.free_endpoints ?? 0) > 0 ? `, plus ${seedWord(request.free_endpoints ?? 0)}` : ""}`}
               {request.payment_transaction && (
                 <>
                   {" · "}
@@ -1178,7 +1253,7 @@ function PastRuns({ runs, publicUrl }: { runs: SeedingRequest[]; publicUrl: stri
     >
       <ul className={styles.runs}>
         {runs.map((run) => {
-          const status = SEED_STATUS[run.status] ?? SEED_STATUS.open
+          const status = statusOf(run)
           const expanded = open === run.id
           const when = run.finished_at ?? run.started_at ?? run.paid_at ?? run.created_at
           const reviewed = run.results.filter((result) => result.outcome === "reviewed").length
@@ -1196,7 +1271,7 @@ function PastRuns({ runs, publicUrl }: { runs: SeedingRequest[]; publicUrl: stri
                     {[
                       run.endpoints.map((endpoint) => new URL(endpoint.url).pathname || "/").join(", "),
                       run.status === "done" ? `${reviewed} of ${run.endpoints.length} reviewed` : null,
-                      run.price_usd !== null ? money(run.price_usd) : null,
+                      priceLabel(run),
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -1237,10 +1312,14 @@ export function SeedingView({
   claim,
   requests,
   publicUrl,
+  freeSeeds = 0,
 }: {
   claim: Claim
   requests: SeedingRequest[]
   publicUrl: string
+  // Free endpoint seeds left, until the endpoint scan says how many this
+  // run can use.
+  freeSeeds?: number
 }) {
   const router = useRouter()
   // The run being set up or paid for now; everything else is a past run.
@@ -1317,16 +1396,30 @@ export function SeedingView({
   // every call the agent may make, rounded up to the cent.
   const runFee = scan?.run_fee_usd ?? null
   const callsEach = scan?.calls_per_endpoint ?? 3
-  const unpriced = chosen.some((endpoint) => endpoint.price_usd === null)
+  // Free endpoint seeds cover whole endpoints, the priciest first, as the
+  // server works it out. Seeds an unpaid quote holds count as free again.
+  const seedsLeft = legacy ? 0 : Math.max(0, scan?.free_seeds ?? freeSeeds)
+  const covered = new Set(
+    chosen
+      .filter((endpoint) => endpoint.price_usd !== null)
+      .sort((a, b) => (b.price_usd ?? 0) - (a.price_usd ?? 0))
+      .slice(0, seedsLeft)
+      .map((endpoint) => endpoint.url)
+  )
+  const paying = chosen.filter((endpoint) => !covered.has(endpoint.url))
+  const freeRun = covered.size > 0 && paying.length === 0
+  const unpriced = paying.some((endpoint) => endpoint.price_usd === null)
   const quote =
     runFee === null
       ? null
       : Math.ceil(
           Math.round(
-            chosen.reduce((sum, endpoint) => sum + runFee + callsEach * (endpoint.price_usd ?? 0), 0) * 1e6
+            paying.reduce((sum, endpoint) => sum + runFee + callsEach * (endpoint.price_usd ?? 0), 0) * 1e6
           ) / 1e4
         ) / 100
-  const callCost = chosen.reduce((sum, endpoint) => sum + callsEach * (endpoint.price_usd ?? 0), 0)
+  const callCost = paying.reduce((sum, endpoint) => sum + callsEach * (endpoint.price_usd ?? 0), 0)
+  // The endpoints a free seed covers: in a paid run, the ones it did.
+  const freeInRun = new Set(active?.endpoints.filter((endpoint) => endpoint.free).map((endpoint) => endpoint.url) ?? [])
   // On the pay step, whether the picks differ from the saved request.
   const saved = new Set(active?.endpoints.map((endpoint) => endpoint.url) ?? [])
   const changed =
@@ -1399,7 +1492,9 @@ export function SeedingView({
       if (Array.isArray(data.endpoints)) setProblems((data.endpoints as Problem[]).filter((row) => row.problem))
       return
     }
-    setSentLabel(legacy ? "Request updated" : updating ? "Saved" : "Ready to pay")
+    setSentLabel(
+      legacy ? "Request updated" : data.status === "queued" ? "Run started" : updating ? "Saved" : "Ready to pay"
+    )
     setState("sent")
     router.refresh()
   }
@@ -1413,7 +1508,8 @@ export function SeedingView({
   }
 
   const shown = active
-  const status = shown ? (SEED_STATUS[shown.status] ?? SEED_STATUS.open) : null
+  const freePaid = !!shown && shown.price_usd === 0 && (shown.free_endpoints ?? 0) > 0
+  const status = shown ? statusOf(shown) : null
   const sources = scan?.sources.length
     ? scan.sources.map((source) => `${claim.domain}/${source}`).join(" and ")
     : null
@@ -1483,6 +1579,7 @@ export function SeedingView({
                     <span className={styles.endpointPrice}>
                       {endpoint.price_usd === null ? "?" : money(endpoint.price_usd)}
                       {endpoint.problem && <small>{endpoint.problem}</small>}
+                      {!endpoint.problem && (locked ? freeInRun : covered).has(endpoint.url) && <small>Free seed</small>}
                     </span>
                   </li>
                 )
@@ -1532,12 +1629,12 @@ export function SeedingView({
             locked
               ? active?.status === "running"
                 ? "Our agent is calling and reviewing your endpoints now. We'll email you when the reviews are up."
-                : `Paid, and in the queue. Our agent pays for up to ${callsEach} real calls to each endpoint and publishes what it finds. We'll email you when the reviews are up.`
+                : `${freePaid ? "Free" : "Paid"}, and in the queue. Our agent pays for up to ${callsEach} real calls to each endpoint and publishes what it finds. We'll email you when the reviews are up.`
               : active?.status === "awaiting_payment"
                 ? "Connect a wallet and pay in USDC on Base, or give your agent the x402 link. The run starts by itself once it's paid."
                 : legacy
                   ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
-                  : `Our review agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews". It runs on its own once you've paid.`
+                  : `Our review agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back, and publishes an honest review of each, labelled "seeded by 402reviews". ${freeRun ? "Your free endpoint seeds cover all of it." : "It runs on its own once you've paid."}`
           }
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >
@@ -1551,20 +1648,35 @@ export function SeedingView({
                 <dt>{locked ? "Paid" : legacy ? "We pay" : "Price"}</dt>
                 <dd>
                   {locked && active
-                    ? money(active.price_usd ?? 0)
+                    ? freePaid
+                      ? "Free"
+                      : money(active.price_usd ?? 0)
                     : legacy
                       ? money(total)
                       : quote === null
                         ? "None"
-                        : `${money(quote)}${unpriced ? "+" : ""}`}
+                        : freeRun
+                          ? "Free"
+                          : `${money(quote)}${unpriced ? "+" : ""}`}
                 </dd>
               </div>
             </dl>
             {!locked && !legacy && runFee !== null && (
               <p className={styles.scanNote}>
                 {chosen.length > 0
-                  ? `${money(runFee)} × ${chosen.length} ${chosen.length === 1 ? "endpoint" : "endpoints"}, plus ${money(callCost)}${unpriced ? "+" : ""} for up to ${callsEach} calls each.`
-                  : `A fixed ${money(runFee)} per endpoint, plus up to ${callsEach} calls at its own price.`}
+                  ? [
+                      covered.size > 0
+                        ? `${seedWord(covered.size)} applied: we cover the run fee and calls for ${covered.size === 1 ? "that endpoint" : "those endpoints"}.`
+                        : null,
+                      paying.length > 0
+                        ? `${money(runFee)} × ${paying.length} ${paying.length === 1 ? "endpoint" : "endpoints"}, plus ${money(callCost)}${unpriced ? "+" : ""} for up to ${callsEach} calls each.`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  : seedsLeft > 0
+                    ? `You have ${seedWord(seedsLeft)}. Each covers an endpoint's run fee and every call.`
+                    : `A fixed ${money(runFee)} per endpoint, plus up to ${callsEach} calls at its own price.`}
               </p>
             )}
             {active?.status === "awaiting_payment" && active.payment && (
@@ -1609,8 +1721,8 @@ export function SeedingView({
                   changed && (
                     <>
                       <p className={styles.scanNote}>Save your changes to update the amount to pay.</p>
-                      <Button onClick={send} variant="secondary" loading={state === "busy"} disabled={chosen.length === 0 || notesOver}>
-                        Save changes
+                      <Button onClick={send} variant={freeRun ? "primary" : "secondary"} loading={state === "busy"} disabled={chosen.length === 0 || notesOver}>
+                        {freeRun ? "Start free run" : "Save changes"}
                       </Button>
                     </>
                   )
@@ -1620,10 +1732,14 @@ export function SeedingView({
                     loading={state === "busy"}
                     disabled={chosen.length === 0 || notesOver || state === "sent"}
                   >
-                    {state === "sent" ? sentLabel : legacy ? "Update request" : "Continue to payment"}
+                    {state === "sent" ? sentLabel : legacy ? "Update request" : freeRun ? "Start free run" : "Continue to payment"}
                   </Button>
                 )}
-                {!legacy && <p className={styles.scanNote}>{RUN_NOT_RESULT}</p>}
+                {!legacy && (
+                  <p className={styles.scanNote}>
+                    {freeRun ? "We publish whatever we find, good or bad. Results aren't guaranteed." : RUN_NOT_RESULT}
+                  </p>
+                )}
               </>
             )}
             {error && <ErrorText>{error}</ErrorText>}

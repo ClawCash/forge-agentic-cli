@@ -17,6 +17,16 @@ import {
   type SendEmail,
 } from "./accounts.ts"
 import { ChainUnavailableError, type FindPayments, priceUsd } from "./chains.ts"
+import {
+  applySeeds,
+  INVITE_CODE,
+  INVITE_SEEDS,
+  MAX_REWARDED_INVITES,
+  newInviteCode,
+  runCreditId,
+  seedBalance,
+  siteOf,
+} from "./credits.ts"
 import { type DiscoverEndpoints, endpointDiscoverer } from "./discover.ts"
 import { chainRefunds, type FindRefund } from "./chains.ts"
 import { attachRefund, refundView } from "./refunds.ts"
@@ -314,6 +324,127 @@ export function merchantRoutes(deps: {
     }
   }
 
+  // A merchant's account row, made the first time it's needed. Invite codes
+  // are random, so a clash is rare; it just tries another.
+  async function accountOf(email: string) {
+    const existing = await deps.store.merchantAccount(email)
+    if (existing) return existing
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return await deps.store.createMerchantAccount({ email, inviteCode: newInviteCode() })
+      } catch (error) {
+        if (tries >= 3) throw error
+      }
+    }
+  }
+
+  // Free endpoint seeds a merchant can use on a run now. Seeds held by `own`,
+  // the run being set up, count as free again, since that run is repriced.
+  async function freeSeeds(email: string, own?: SeedingRequest | null) {
+    const rows = await deps.store.seedCredits(email)
+    const held = own ? (rows.find((row) => row.id === runCreditId(own.id))?.endpoints ?? 0) : 0
+    return { rows, available: seedBalance(rows) - held }
+  }
+
+  type Scan = Awaited<ReturnType<DiscoverEndpoints>>
+  // A domain earns free seeds only with a paid endpoint that answers with
+  // payment terms now, so a domain set up just to farm them doesn't. Prices
+  // from a spec, or a scan from a few minutes ago, are checked against the
+  // endpoints themselves.
+  async function livePaid(scan: Scan | null) {
+    const endpoints = scan?.endpoints ?? []
+    if (
+      endpoints.some(
+        (endpoint) =>
+          endpoint.price_source === "live" &&
+          endpoint.price_usd !== null &&
+          endpoint.price_usd <= SEED_MAX_PRICE_USD
+      )
+    ) {
+      return true
+    }
+    for (const endpoint of endpoints.slice(0, 3)) {
+      const terms = await deps.readTerms(endpoint.url).catch(() => null)
+      const prices = (terms?.status === 402 ? terms.accepts : []).flatMap((accept) =>
+        accept.amount && /^\d+$/.test(accept.amount) ? [priceUsd(accept.asset, BigInt(accept.amount))] : []
+      )
+      if (prices.some((price) => price !== null && price <= SEED_MAX_PRICE_USD)) return true
+    }
+    return false
+  }
+
+  // Gives the seeds a verified domain has earned its merchant: a first-run
+  // welcome, and an invite's reward to both sides. Each email gets one
+  // welcome and one invite; each site earns each of them once. Safe to call
+  // again: every grant is written once.
+  async function grantEarned(email: string, domain: string, scan?: Scan | null) {
+    const welcome = deps.seeding?.welcomeSeeds ?? 0
+    const [invite, rows] = await Promise.all([
+      deps.store.inviteFor(email),
+      deps.store.seedCredits(email),
+    ])
+    const welcomeDue = welcome > 0 && !rows.some((row) => row.reason === "welcome")
+    const inviteDue = invite?.status === "pending"
+    if (!welcomeDue && !inviteDue) return
+    const found = scan !== undefined ? scan : await discover(domain).catch(() => null)
+    if (!(await livePaid(found))) return
+    const site = siteOf(domain)
+    if (welcomeDue) {
+      const added = await deps.store.addSeedCredit({
+        id: `welcome:${site}`,
+        email,
+        endpoints: welcome,
+        reason: "welcome",
+        detail: domain,
+      })
+      if (added) await record(email, "seeds_welcome", domain, `${welcome} free endpoint seeds`)
+    }
+    if (inviteDue && invite) {
+      const inviter = invite.inviterEmail
+      const [inviterClaims, sent] = await Promise.all([
+        deps.store.claimsFor({ email: inviter }),
+        deps.store.invitesFrom(inviter),
+      ])
+      // An inviter's own site can't earn them seeds.
+      if (inviterClaims.some((claim) => siteOf(claim.domain) === site)) return
+      const rewarded = await deps.store.rewardInvite(email, site, now())
+      if (!rewarded) return
+      await deps.store.addSeedCredit({
+        id: `invite:${email}:joined`,
+        email,
+        endpoints: INVITE_SEEDS,
+        reason: "invite_joined",
+        detail: domain,
+      })
+      const earned = sent.filter((row) => row.status === "rewarded").length < MAX_REWARDED_INVITES
+      if (earned) {
+        await deps.store.addSeedCredit({
+          id: `invite:${email}:sent`,
+          email: inviter,
+          endpoints: INVITE_SEEDS,
+          reason: "invite_sent",
+          detail: domain,
+        })
+      }
+      await record(email, "invite_rewarded", domain, earned ? `${inviter} +${INVITE_SEEDS}` : `${inviter} at the cap`)
+      if (earned) {
+        await deps
+          .sendEmail?.(
+            inviter,
+            `You earned ${INVITE_SEEDS} free endpoint seeds`,
+            [
+              `A merchant you invited just verified ${domain} on 402reviews, so you both get ${INVITE_SEEDS} free endpoint seeds.`,
+              "",
+              "Each one covers an endpoint in a seeding run: the run fee and every call our agent makes. They're applied the next time you start a run.",
+              "",
+              "Start one: https://providers.402reviews.xyz/",
+            ].join("\n")
+          )
+          .catch((error: Error) => console.error(`invite reward email failed: ${error.message}`))
+      }
+    }
+  }
+
   app.post("/start", bodyLimit({ maxSize: 2048 }), async (c) => {
     const body = z
       .object({ email: Email })
@@ -468,15 +599,35 @@ export function merchantRoutes(deps: {
   app.get("/me", async (c) => {
     const email = await sessionEmail(c)
     if (!email) return c.json({ error: "Sign in again" }, 401)
-    const [claims, keys] = await Promise.all([
+    const [claims, keys, account, credits, invited, sent] = await Promise.all([
       deps.store.claimsFor({ email }),
       deps.store.providerKeys(email),
+      accountOf(email),
+      deps.store.seedCredits(email),
+      deps.store.inviteFor(email),
+      deps.store.invitesFrom(email),
     ])
     c.header("Cache-Control", "no-store")
     return c.json({
       email,
       claims: await Promise.all(claims.map(claimView)),
       provider_keys: keys.map(providerKeyView),
+      tour_done: Boolean(account.tourDoneAt),
+      // Free endpoint seeds left, after any a run being set up holds.
+      free_seeds: seedBalance(credits),
+      invite: {
+        code: account.inviteCode,
+        seeds_each: INVITE_SEEDS,
+        max_rewarded: MAX_REWARDED_INVITES,
+        // Never the invitee's email: just how far each one got.
+        invites: sent.map((row) => ({
+          status: row.status,
+          domain: row.status === "rewarded" ? row.domain : null,
+          created_at: row.createdAt.toISOString(),
+          rewarded_at: iso(row.rewardedAt),
+        })),
+      },
+      invited: invited ? { status: invited.status } : null,
       limits: {
         seed_max_price_usd: SEED_MAX_PRICE_USD,
         seed_max_endpoints: SEED_MAX_ENDPOINTS,
@@ -485,6 +636,46 @@ export function merchantRoutes(deps: {
         seeding_open: Boolean(deps.seeding?.payTo),
       },
     })
+  })
+
+  // A new merchant arriving from an invite link. Only someone who hasn't
+  // claimed a domain yet can take an invite, and only one.
+  app.post("/invite/accept", bodyLimit({ maxSize: 1024 }), async (c) => {
+    const email = await sessionEmail(c)
+    if (!email) return c.json({ error: "Sign in again" }, 401)
+    const body = z
+      .object({ code: z.string().trim().toUpperCase().regex(INVITE_CODE) })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: "That invite link isn't valid." }, 400)
+    if (limited(c, "invite", 10, email)) {
+      return c.json({ error: "Too many tries. Wait a minute." }, 429)
+    }
+    const inviter = await deps.store.merchantAccountByCode(body.data.code)
+    if (!inviter) return c.json({ error: "That invite link isn't valid." }, 404)
+    if (inviter.email === email) {
+      return c.json({ error: "That's your own invite link. Send it to another merchant." }, 400)
+    }
+    const already = await deps.store.inviteFor(email)
+    if (already) {
+      return already.inviterEmail === inviter.email
+        ? c.json({ accepted: true, seeds_each: INVITE_SEEDS })
+        : c.json({ error: "You've already joined from another invite." }, 409)
+    }
+    if ((await deps.store.claimsFor({ email })).length > 0) {
+      return c.json({ error: "Invites are for merchants who haven't added an API yet." }, 409)
+    }
+    await deps.store.insertInvite({ inviteeEmail: email, inviterEmail: inviter.email })
+    await record(email, "invite_accepted", null, inviter.email)
+    return c.json({ accepted: true, seeds_each: INVITE_SEEDS }, 201)
+  })
+
+  // The dashboard tour, finished or skipped, so it doesn't show again.
+  app.post("/tour", async (c) => {
+    const email = await sessionEmail(c)
+    if (!email) return c.json({ error: "Sign in again" }, 401)
+    await accountOf(email)
+    await deps.store.setTourDone(email, now())
+    return c.json({ tour_done: true })
   })
 
   // Keys for the providers MCP. A key reads feedback on the merchant's
@@ -672,6 +863,9 @@ export function merchantRoutes(deps: {
     }
     if (updated.status === "verified" && mine.status !== "verified") {
       await record(email, "verified", domain, updated.method)
+      await grantEarned(email, domain).catch((error: Error) =>
+        console.error(`seed grant failed: ${error.message}`)
+      )
     }
     return c.json(await claimView(updated))
   })
@@ -784,7 +978,21 @@ export function merchantRoutes(deps: {
     if (!result) {
       return c.json({ error: `Couldn't reach ${found.domain}. Try again.` }, 502)
     }
+    // A domain whose endpoints weren't live at verification can earn its
+    // seeds here, once they are.
+    await grantEarned(found.email, found.domain, result).catch((error: Error) =>
+      console.error(`seed grant failed: ${error.message}`)
+    )
+    const active =
+      (await deps.store.seedingRequests({ domain: found.domain })).find((request) =>
+        ACTIVE_SEEDING.includes(request.status)
+      ) ?? null
+    const { available } = await freeSeeds(
+      found.email,
+      active?.status === "awaiting_payment" ? active : null
+    )
     return c.json({
+      free_seeds: available,
       domain: found.domain,
       sources: result.sources,
       skipped_templated: result.skipped_templated,
@@ -911,22 +1119,60 @@ export function merchantRoutes(deps: {
           400
         )
       }
-      const endpoints = checked.map((endpoint) => ({
+      const priced = checked.map((endpoint) => ({
         url: endpoint.url,
         priceUsd: endpoint.price_usd as number,
       }))
+      // Free endpoint seeds cover whole endpoints, the priciest first. The
+      // quote is what's left; with nothing left, the run starts now.
+      const id = active?.id ?? `sr_${randomUUID()}`
+      const seeds = legacy ? null : await freeSeeds(found.email, active)
+      const endpoints: SeedingRequest["endpoints"] = seeds ? applySeeds(priced, seeds.available) : priced
+      const free = endpoints.filter((endpoint) => endpoint.free).length
       const quote = legacy
         ? null
-        : quoteUsd(endpoints, deps.seeding?.runFeeUsd ?? 0)
-      const listed = endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
+        : quoteUsd(
+            endpoints.filter((endpoint) => !endpoint.free),
+            deps.seeding?.runFeeUsd ?? 0
+          )
+      const credit = (n: number) => ({
+        id: runCreditId(id),
+        email: found.email,
+        endpoints: n,
+        reason: "run",
+        detail: found.domain,
+      })
+      const held = seeds?.rows.find((row) => row.id === runCreditId(id))?.endpoints ?? 0
+      // The seeds are taken before the run is saved, and put back if it isn't.
+      if (seeds) await deps.store.setSeedCredit(credit(-free))
+      const putBack = () => (seeds ? deps.store.setSeedCredit(credit(held)) : Promise.resolve())
+      const started =
+        quote === 0
+          ? { status: "queued", paidAt: now(), paymentReference: `free:${id}`, priceUsd: 0 }
+          : null
+      const listed = endpoints.map(
+        (e) => `- ${e.url} ($${e.priceUsd} a call)${e.free ? " · free seed" : ""}`
+      )
       if (active) {
-        const updated = await deps.store.updateSeedingRequest(active.id, {
-          endpoints,
-          notes: body.data.notes || active.notes,
-          ...(!legacy && { priceUsd: quote }),
-        })
+        const notes = body.data.notes || active.notes
+        const updated = started
+          ? await deps.store.changeSeedingRequest(
+              active.id,
+              { endpoints, notes, ...started },
+              ["awaiting_payment"]
+            )
+          : await deps.store.updateSeedingRequest(active.id, {
+              endpoints,
+              notes,
+              ...(!legacy && { priceUsd: quote }),
+            })
         if (!updated) {
+          await putBack()
           return c.json({ error: "This request was just paid or handled. Refresh the page." }, 409)
+        }
+        if (started) {
+          await startedFree(updated)
+          return c.json(view(updated))
         }
         await record(
           found.email,
@@ -954,7 +1200,7 @@ export function merchantRoutes(deps: {
         return c.json(view(updated))
       }
       const request: SeedingRequest = {
-        id: `sr_${randomUUID()}`,
+        id,
         domain: found.domain,
         email: found.email,
         endpoints,
@@ -973,17 +1219,65 @@ export function merchantRoutes(deps: {
         error: null,
         createdAt: now(),
         updatedAt: now(),
+        ...started,
       }
-      await deps.store.insertSeedingRequest(request)
+      try {
+        await deps.store.insertSeedingRequest(request)
+      } catch (error) {
+        await putBack()
+        throw error
+      }
+      if (started) {
+        await startedFree(request)
+        return c.json(view(request), 201)
+      }
       await record(
         found.email,
         "seeding_quoted",
         found.domain,
-        `${endpoints.length} endpoint${endpoints.length === 1 ? "" : "s"} · $${quote}`
+        `${endpoints.length} endpoint${endpoints.length === 1 ? "" : "s"} · $${quote}${free ? ` · ${free} free` : ""}`
       )
       return c.json(view(request), 201)
     }
   )
+
+  // A run free endpoint seeds paid for in full, queued as it was saved.
+  async function startedFree(request: SeedingRequest) {
+    const n = request.endpoints.length
+    const seeds = `${n} free endpoint seed${n === 1 ? "" : "s"}`
+    const listed = request.endpoints.map((e) => `- ${e.url} ($${e.priceUsd} a call)`)
+    await record(request.email, "seeding_free", request.domain, seeds)
+    await Promise.all([
+      deps
+        .notify?.(
+          `Free seeding run: ${request.domain}`,
+          [
+            `${request.email} started a free run on ${request.domain} with ${seeds}. It's in the queue.`,
+            "",
+            ...listed,
+            ...(request.notes ? ["", `Notes: ${request.notes}`] : []),
+          ].join("\n")
+        )
+        .catch((error: Error) => console.error(`seeding notice failed: ${error.message}`)),
+      deps
+        .sendEmail?.(
+          request.email,
+          `Your free seeding run for ${request.domain} is in the queue`,
+          [
+            `Your free endpoint seeds covered this run on ${request.domain}: the run fee and every call.`,
+            "",
+            'Our seeding agent will pay for real calls to each endpoint, check what comes back, and publish an honest review of each one, labelled "seeded by 402reviews". We\'ll email you when the reviews are up.',
+            "",
+            "We publish whatever we find, good or bad. Results aren't guaranteed.",
+            "",
+            ...listed,
+            "",
+            `Your API's page: https://402reviews.xyz/s/${request.domain}`,
+          ].join("\n")
+        )
+        .catch((error: Error) => console.error(`seeding confirmation failed: ${error.message}`)),
+    ])
+  }
 
   // Queues a request once a payment for it is found, whichever way it came:
   // a transfer the provider confirms, an x402 payment, or a Daimo checkout.

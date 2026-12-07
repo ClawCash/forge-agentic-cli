@@ -191,6 +191,13 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
       },
       ["running"]
     )
+    // Free endpoint seeds a run used come back when nothing came of it.
+    const free = job.endpoints.filter((endpoint) => endpoint.free).length
+    if (status === "failed" && free > 0) {
+      await deps.store
+        .setSeedCredit({ id: `run:${job.id}`, email: job.email, endpoints: 0, reason: "run", detail: job.domain })
+        .catch((error: Error) => console.error(`seed credit return failed: ${error.message}`))
+    }
     const lines = job.endpoints.map((endpoint) => {
       const result = final.find((r) => r.url === endpoint.url)
       return result?.outcome === "reviewed"
@@ -203,7 +210,7 @@ export function seedingWorker(deps: SeedingWorkerDeps) {
           `Seeding ${status}: ${job.domain}`,
           [
             `${reviewed.length} reviewed, ${failed.length} couldn't be reviewed, ${job.endpoints.length - reviewed.length - failed.length} not run. Stop: ${reason}.`,
-            `Paid $${job.priceUsd ?? 0}; the agent cost $${costUsd ?? "?"} at list price.`,
+            `Paid $${job.priceUsd ?? 0}${free > 0 ? ` with ${free} free endpoint seed${free === 1 ? "" : "s"}${status === "failed" ? " (returned)" : ""}` : ""}; the agent cost $${costUsd ?? "?"} at list price.`,
             "",
             ...lines,
           ].join("\n")

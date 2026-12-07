@@ -22,8 +22,10 @@ import {
   apiReviews,
   authCodes,
   endpointHealth,
+  merchantAccounts,
   merchantClaims,
   merchantEvents,
+  merchantInvites,
   merchantProfiles,
   merchantSessions,
   oauthClients,
@@ -33,6 +35,7 @@ import {
   providerKeys,
   reviewRefunds,
   reviewUpdates,
+  seedCredits,
   seedingCalls,
   seedingRequests,
   seedingResults,
@@ -135,6 +138,9 @@ export type AdminSession = typeof adminSessions.$inferSelect
 export type MerchantSession = typeof merchantSessions.$inferSelect
 export type MerchantClaim = typeof merchantClaims.$inferSelect
 export type MerchantProfile = typeof merchantProfiles.$inferSelect
+export type MerchantAccount = typeof merchantAccounts.$inferSelect
+export type MerchantInvite = typeof merchantInvites.$inferSelect
+export type SeedCredit = typeof seedCredits.$inferSelect
 export type SeedingRequest = typeof seedingRequests.$inferSelect
 export type SeedingCall = typeof seedingCalls.$inferSelect
 export type SeedingResult = typeof seedingResults.$inferSelect
@@ -242,6 +248,34 @@ export interface ApiReviewStore {
   saveClaim(claim: MerchantClaim): Promise<void>
   merchantProfiles(domains: string[]): Promise<Map<string, MerchantProfile>>
   saveMerchantProfile(profile: MerchantProfile): Promise<void>
+  // A merchant's invite code and tour flag. createMerchantAccount keeps an
+  // existing row and returns it.
+  merchantAccount(email: string): Promise<MerchantAccount | null>
+  merchantAccountByCode(code: string): Promise<MerchantAccount | null>
+  createMerchantAccount(
+    account: Pick<MerchantAccount, "email" | "inviteCode">
+  ): Promise<MerchantAccount>
+  setTourDone(email: string, at: Date): Promise<void>
+  // Invites: false when the invitee already has one. rewardInvite moves a
+  // pending invite to rewarded for a domain, and returns null when it wasn't
+  // pending or that domain already earned a reward.
+  insertInvite(
+    invite: Pick<MerchantInvite, "inviteeEmail" | "inviterEmail">
+  ): Promise<boolean>
+  inviteFor(inviteeEmail: string): Promise<MerchantInvite | null>
+  invitesFrom(inviterEmail: string): Promise<MerchantInvite[]>
+  rewardInvite(
+    inviteeEmail: string,
+    domain: string,
+    at: Date
+  ): Promise<MerchantInvite | null>
+  // The free endpoint seed ledger. addSeedCredit writes a row once and says
+  // whether it did; setSeedCredit replaces a row's amount, and a zero
+  // removes it.
+  seedCredits(email: string): Promise<SeedCredit[]>
+  seedCredit(id: string): Promise<SeedCredit | null>
+  addSeedCredit(credit: Omit<SeedCredit, "createdAt">): Promise<boolean>
+  setSeedCredit(credit: Omit<SeedCredit, "createdAt">): Promise<void>
   insertSeedingRequest(request: SeedingRequest): Promise<void>
   seedingRequests(filter?: {
     email?: string
@@ -739,6 +773,107 @@ export async function postgresApiReviewStore(
         .values(profile)
         .onConflictDoUpdate({ target: merchantProfiles.domain, set: profile })
     },
+    async merchantAccount(email) {
+      const [row] = await db
+        .select()
+        .from(merchantAccounts)
+        .where(eq(merchantAccounts.email, email))
+      return row ?? null
+    },
+    async merchantAccountByCode(code) {
+      const [row] = await db
+        .select()
+        .from(merchantAccounts)
+        .where(eq(merchantAccounts.inviteCode, code))
+      return row ?? null
+    },
+    async createMerchantAccount(account) {
+      await db.insert(merchantAccounts).values(account).onConflictDoNothing({ target: merchantAccounts.email })
+      const [row] = await db
+        .select()
+        .from(merchantAccounts)
+        .where(eq(merchantAccounts.email, account.email))
+      return row
+    },
+    async setTourDone(email, at) {
+      await db
+        .update(merchantAccounts)
+        .set({ tourDoneAt: at })
+        .where(eq(merchantAccounts.email, email))
+    },
+    async insertInvite(invite) {
+      const rows = await db
+        .insert(merchantInvites)
+        .values(invite)
+        .onConflictDoNothing({ target: merchantInvites.inviteeEmail })
+        .returning()
+      return rows.length > 0
+    },
+    async inviteFor(inviteeEmail) {
+      const [row] = await db
+        .select()
+        .from(merchantInvites)
+        .where(eq(merchantInvites.inviteeEmail, inviteeEmail))
+      return row ?? null
+    },
+    invitesFrom: (inviterEmail) =>
+      db
+        .select()
+        .from(merchantInvites)
+        .where(eq(merchantInvites.inviterEmail, inviterEmail))
+        .orderBy(desc(merchantInvites.createdAt)),
+    async rewardInvite(inviteeEmail, domain, at) {
+      try {
+        const [row] = await db
+          .update(merchantInvites)
+          .set({ status: "rewarded", domain, rewardedAt: at })
+          .where(
+            and(
+              eq(merchantInvites.inviteeEmail, inviteeEmail),
+              eq(merchantInvites.status, "pending")
+            )
+          )
+          .returning()
+        return row ?? null
+      } catch (error) {
+        const code =
+          (error as { code?: string }).code ??
+          (error as { cause?: { code?: string } }).cause?.code
+        if (code === "23505") return null
+        throw error
+      }
+    },
+    seedCredits: (email) =>
+      db
+        .select()
+        .from(seedCredits)
+        .where(eq(seedCredits.email, email))
+        .orderBy(desc(seedCredits.createdAt)),
+    async seedCredit(id) {
+      const [row] = await db.select().from(seedCredits).where(eq(seedCredits.id, id))
+      return row ?? null
+    },
+    async addSeedCredit(credit) {
+      const rows = await db
+        .insert(seedCredits)
+        .values(credit)
+        .onConflictDoNothing({ target: seedCredits.id })
+        .returning()
+      return rows.length > 0
+    },
+    async setSeedCredit(credit) {
+      if (credit.endpoints === 0) {
+        await db.delete(seedCredits).where(eq(seedCredits.id, credit.id))
+        return
+      }
+      await db
+        .insert(seedCredits)
+        .values(credit)
+        .onConflictDoUpdate({
+          target: seedCredits.id,
+          set: { endpoints: credit.endpoints, detail: credit.detail },
+        })
+    },
     async insertSeedingRequest(request) {
       await db.insert(seedingRequests).values(request)
     },
@@ -891,6 +1026,9 @@ export function memoryApiReviewStore(): ApiReviewStore {
   const seeding: SeedingRequest[] = []
   const seedingCallRows: SeedingCall[] = []
   const seedingResultRows: SeedingResult[] = []
+  const merchantAccountRows = new Map<string, MerchantAccount>()
+  const inviteRows = new Map<string, MerchantInvite>()
+  const creditRows = new Map<string, SeedCredit>()
   const profiles = new Map<string, ServiceProfile>()
   const pending = new Map<string, PendingReview>()
   const health = new Map<string, EndpointHealth>()
@@ -1182,6 +1320,64 @@ export function memoryApiReviewStore(): ApiReviewStore {
       ),
     async saveMerchantProfile(profile) {
       merchantPages.set(profile.domain, profile)
+    },
+    merchantAccount: async (email) => merchantAccountRows.get(email) ?? null,
+    merchantAccountByCode: async (code) =>
+      [...merchantAccountRows.values()].find((row) => row.inviteCode === code) ?? null,
+    async createMerchantAccount(account) {
+      const existing = merchantAccountRows.get(account.email)
+      if (existing) return existing
+      const row = { ...account, tourDoneAt: null, createdAt: new Date() }
+      merchantAccountRows.set(account.email, row)
+      return row
+    },
+    async setTourDone(email, at) {
+      const row = merchantAccountRows.get(email)
+      if (row) merchantAccountRows.set(email, { ...row, tourDoneAt: at })
+    },
+    async insertInvite(invite) {
+      if (inviteRows.has(invite.inviteeEmail)) return false
+      inviteRows.set(invite.inviteeEmail, {
+        ...invite,
+        status: "pending",
+        domain: null,
+        createdAt: new Date(),
+        rewardedAt: null,
+      })
+      return true
+    },
+    inviteFor: async (inviteeEmail) => inviteRows.get(inviteeEmail) ?? null,
+    invitesFrom: async (inviterEmail) =>
+      [...inviteRows.values()]
+        .filter((row) => row.inviterEmail === inviterEmail)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    async rewardInvite(inviteeEmail, domain, at) {
+      const row = inviteRows.get(inviteeEmail)
+      if (!row || row.status !== "pending") return null
+      if ([...inviteRows.values()].some((other) => other.status === "rewarded" && other.domain === domain)) {
+        return null
+      }
+      const rewarded = { ...row, status: "rewarded", domain, rewardedAt: at }
+      inviteRows.set(inviteeEmail, rewarded)
+      return rewarded
+    },
+    seedCredits: async (email) =>
+      [...creditRows.values()]
+        .filter((row) => row.email === email)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+    seedCredit: async (id) => creditRows.get(id) ?? null,
+    async addSeedCredit(credit) {
+      if (creditRows.has(credit.id)) return false
+      creditRows.set(credit.id, { ...credit, createdAt: new Date() })
+      return true
+    },
+    async setSeedCredit(credit) {
+      if (credit.endpoints === 0) {
+        creditRows.delete(credit.id)
+        return
+      }
+      const existing = creditRows.get(credit.id)
+      creditRows.set(credit.id, { ...credit, createdAt: existing?.createdAt ?? new Date() })
     },
     async insertSeedingRequest(request) {
       seeding.push(request)

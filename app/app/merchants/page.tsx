@@ -8,12 +8,21 @@ import {
 } from "@/components/merchant/shell"
 import { getLeaderboard } from "@/lib/leaderboard"
 import { SITE_URL } from "@/lib/links"
-import { googleEnabled, loadApi, loadMe, MERCHANT_COOKIE } from "@/lib/merchant"
+import {
+  googleEnabled,
+  INVITE_CODE,
+  INVITE_COOKIE,
+  loadApi,
+  loadMe,
+  MERCHANT_COOKIE,
+  merchantApi,
+} from "@/lib/merchant"
 import { pointersFor } from "@/lib/merchant-pointers"
 import { backdropReviews } from "./review-backdrop"
 import { SignIn } from "./sign-in"
 import { SignInShowcase } from "./sign-in-showcase"
 import { ConnectView } from "./connect-view"
+import { InviteView } from "./invite-view"
 import { AddView, OverviewView, ProfileView, SeedingView, VerifyView } from "./views"
 
 export const dynamic = "force-dynamic"
@@ -26,6 +35,7 @@ export const metadata: Metadata = {
 
 const ADD = "add"
 const CONNECT = "connect"
+const INVITE = "invite"
 
 export default async function MerchantsPage({
   searchParams,
@@ -38,16 +48,20 @@ export default async function MerchantsPage({
     tab?: string
     domain?: string
     error?: string
+    invite?: string
   }>
 }) {
   // Views go by ?view=add and ?view=connect: Vercel drops a query key with no
   // value (?add) when it rewrites providers.402reviews.xyz/ to this page. The bare
   // forms still work on /merchants.
-  const { api, add, connect, view: asked, tab, domain, error } = await searchParams
-  const [result, google] = await Promise.all([
-    loadMe((await cookies()).get(MERCHANT_COOKIE)?.value),
-    googleEnabled(),
-  ])
+  const { api, add, connect, view: asked, tab, domain, error, invite } = await searchParams
+  const jar = await cookies()
+  const token = jar.get(MERCHANT_COOKIE)?.value
+  // An invite code from the link, or kept from it through sign-in.
+  const inviteCode = [invite, jar.get(INVITE_COOKIE)?.value]
+    .map((code) => code?.trim().toUpperCase())
+    .find((code) => code && INVITE_CODE.test(code))
+  const [result, google] = await Promise.all([loadMe(token), googleEnabled()])
 
   if (result.state === "signed-out") {
     const board = await getLeaderboard()
@@ -56,6 +70,10 @@ export default async function MerchantsPage({
         google={google}
         googleFailed={error === "google"}
         showcase={<SignInShowcase reviews={backdropReviews(board)} />}
+        {...(inviteCode && {
+          title: "You've been invited to 402reviews",
+          intro: "Sign in, then claim and verify your API. You and the merchant who invited you both get 5 free endpoint seeds: we pay for real calls to your endpoints and review each one.",
+        })}
       />
     )
   }
@@ -69,17 +87,24 @@ export default async function MerchantsPage({
     )
   }
 
-  const { me } = result
+  let { me } = result
+  // A new merchant from an invite link joins as that invite.
+  if (inviteCode && token && !me.invited && me.claims.length === 0) {
+    const accepted = await merchantApi("invite/accept", { token, body: { code: inviteCode } })
+    if (accepted.status === 200 || accepted.status === 201) me = { ...me, invited: { status: "pending" } }
+  }
   const claims = me.claims
   // A domain passed from an API's public page opens the add form with it.
-  const wantsConnect = (asked === CONNECT || connect !== undefined) && claims.length > 0
+  const wantsInvite = asked === INVITE && !!me.invite
+  const wantsConnect = !wantsInvite && (asked === CONNECT || connect !== undefined) && claims.length > 0
   const wantsAdd =
     !wantsConnect &&
+    !wantsInvite &&
     (asked === ADD ||
       add !== undefined ||
       claims.length === 0 ||
       (!!domain && !claims.some((claim) => claim.domain === domain)))
-  const current = wantsAdd || wantsConnect
+  const current = wantsAdd || wantsConnect || wantsInvite
     ? null
     : (claims.find((claim) => claim.domain === (api ?? domain)) ?? claims[0])
   const requests = claims.flatMap((claim) => claim.seeding_requests ?? [])
@@ -104,6 +129,7 @@ export default async function MerchantsPage({
       heading: "Your agent",
       items: [
         { id: CONNECT, label: "Connect your agent", href: `?view=${CONNECT}`, kind: "connect" },
+        { id: INVITE, label: "Invite a merchant", href: `?view=${INVITE}`, kind: "invite" },
       ],
     },
   ]
@@ -119,11 +145,26 @@ export default async function MerchantsPage({
     },
   ]
 
+  const firstVerified = claims.find((claim) => claim.status === "verified")
   let view: React.ReactNode
-  if (wantsConnect) {
+  if (wantsInvite && me.invite) {
+    view = (
+      <InviteView
+        invite={me.invite}
+        freeSeeds={me.free_seeds ?? 0}
+        seedHref={firstVerified ? `?api=${encodeURIComponent(firstVerified.domain)}&tab=seeding` : null}
+      />
+    )
+  } else if (wantsConnect) {
     view = <ConnectView keys={me.provider_keys ?? []} domains={verifiedDomains} />
   } else if (!current) {
-    view = <AddView initial={domain ?? ""} first={claims.length === 0} />
+    view = (
+      <AddView
+        initial={domain ?? ""}
+        first={claims.length === 0}
+        invited={me.invited?.status === "pending"}
+      />
+    )
   } else if (current.status !== "verified") {
     view = <VerifyView key={current.domain} claim={current} />
   } else if (tab === "seeding") {
@@ -133,6 +174,7 @@ export default async function MerchantsPage({
         claim={current}
         requests={current.seeding_requests ?? []}
         publicUrl={`${SITE_URL}/s/${current.domain}`}
+        freeSeeds={me.free_seeds ?? 0}
       />
     )
   } else if (tab === "profile") {
@@ -154,6 +196,8 @@ export default async function MerchantsPage({
         requests={requests}
         publicUrl={`${SITE_URL}/s/${current.domain}`}
         maxPrice={me.limits.seed_max_price_usd}
+        freeSeeds={me.free_seeds ?? 0}
+        tour={!me.tour_done}
       />
     )
   }
@@ -163,9 +207,11 @@ export default async function MerchantsPage({
       email={me.email}
       sections={sections}
       footer={footer}
-      active={wantsConnect ? CONNECT : (current?.domain ?? ADD)}
+      active={wantsInvite ? INVITE : wantsConnect ? CONNECT : (current?.domain ?? ADD)}
       crumb={
-        wantsConnect
+        wantsInvite
+          ? "Invite a merchant"
+          : wantsConnect
           ? "Connect your agent"
           : (current?.domain ?? (claims.length ? "Add an API" : "Claim your API"))
       }

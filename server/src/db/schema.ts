@@ -329,6 +329,60 @@ export const merchantClaims = pgTable(
   ]
 )
 
+// What stays with a merchant across sessions: the code in their invite link,
+// and when they finished or skipped the dashboard tour.
+export const merchantAccounts = pgTable("merchant_accounts", {
+  email: text("email").primaryKey(),
+  inviteCode: text("invite_code").notNull().unique(),
+  tourDoneAt: timestamp("tour_done_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+
+// A new merchant who signed up from another's invite link. Both get free
+// endpoint seeds once the new merchant verifies a domain of their own that
+// has a live paid endpoint. Each domain earns that once.
+export const merchantInvites = pgTable(
+  "merchant_invites",
+  {
+    inviteeEmail: text("invitee_email").primaryKey(),
+    inviterEmail: text("inviter_email").notNull(),
+    // pending → rewarded
+    status: text("status").notNull().default("pending"),
+    domain: text("domain"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    rewardedAt: timestamp("rewarded_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("merchant_invites_inviter_idx").on(table.inviterEmail),
+    uniqueIndex("merchant_invites_domain_idx")
+      .on(table.domain)
+      .where(sql`${table.status} = 'rewarded'`),
+  ]
+)
+
+// Free endpoint seeds, as a ledger: grants add, a seeding run takes. A
+// merchant's balance is the sum. Each row's id names what it is for, such as
+// one invite's reward or one run, so it is written once.
+export const seedCredits = pgTable(
+  "seed_credits",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    endpoints: integer("endpoints").notNull(),
+    // welcome | invite_sent | invite_joined | run
+    reason: text("reason").notNull(),
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("seed_credits_email_idx").on(table.email)]
+)
+
 // What a verified merchant says about their API. Shown on its page; never
 // part of a rating.
 export const merchantProfiles = pgTable("merchant_profiles", {
@@ -354,8 +408,9 @@ export const seedingRequests = pgTable(
     id: text("id").primaryKey(),
     domain: text("domain").notNull(),
     email: text("email").notNull(),
+    // `free` marks an endpoint a free endpoint seed paid for.
     endpoints: jsonb("endpoints")
-      .$type<{ url: string; priceUsd: number }[]>()
+      .$type<{ url: string; priceUsd: number; free?: boolean }[]>()
       .notNull(),
     notes: text("notes"),
     // Paid runs: awaiting_payment → queued → running → done | failed.

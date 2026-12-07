@@ -70,10 +70,25 @@ export function proxy(request: NextRequest) {
     url.pathname = pathname
     const response = NextResponse.rewrite(url)
     response.headers.set("Vary", "Accept")
-    return response
+    return keepInvite(request, response)
   }
   const response = NextResponse.next()
   if (target) response.headers.set("Vary", "Accept")
+  return keepInvite(request, response)
+}
+
+// An invite link's code, kept in a cookie so it survives signing in.
+function keepInvite(request: NextRequest, response: NextResponse) {
+  const code = request.nextUrl.searchParams.get("invite")?.trim().toUpperCase()
+  if (code && /^[A-HJ-NP-Z2-9]{8}$/.test(code)) {
+    response.cookies.set("merchant_invite", code, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: request.nextUrl.protocol === "https:",
+      maxAge: 30 * 86_400,
+      path: "/",
+    })
+  }
   return response
 }
 

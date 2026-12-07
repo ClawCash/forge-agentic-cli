@@ -4,6 +4,7 @@ import {
   type FoundPayment,
   USDC_BASE,
 } from "./chains.ts"
+import { DEFAULT_WELCOME_SEEDS } from "./credits.ts"
 import type { ApiReview, SeedingRequest, SeedingResult } from "./store.ts"
 
 // Paid seeding. A verified provider picks endpoints, pays a quote in USDC on
@@ -37,6 +38,8 @@ export interface SeedingConfig {
   // Where providers send USDC on Base. Paid seeding is off without it.
   payTo: string | null
   runFeeUsd: number
+  // Free endpoint seeds a newly verified merchant gets. None when unset.
+  welcomeSeeds?: number
 }
 
 export function seedingConfig(
@@ -44,9 +47,11 @@ export function seedingConfig(
 ): SeedingConfig {
   const payTo = env.SEED_PAY_TO?.trim() ?? ""
   const fee = Number(env.SEED_RUN_FEE_USD)
+  const welcome = Number(env.SEED_WELCOME_CREDITS ?? DEFAULT_WELCOME_SEEDS)
   return {
     payTo: /^0x[0-9a-fA-F]{40}$/.test(payTo) ? payTo : null,
     runFeeUsd: Number.isFinite(fee) && fee > 0 ? fee : DEFAULT_RUN_FEE_USD,
+    welcomeSeeds: Number.isInteger(welcome) && welcome > 0 ? welcome : 0,
   }
 }
 
@@ -127,7 +132,10 @@ export function seedingView(
     endpoints: request.endpoints.map((e) => ({
       url: e.url,
       price_usd: e.priceUsd,
+      free: Boolean(e.free),
     })),
+    // Endpoints free endpoint seeds paid for, the run fee and calls included.
+    free_endpoints: request.endpoints.filter((e) => e.free).length,
     notes: request.notes,
     status: request.status,
     price_usd: request.priceUsd ?? null,

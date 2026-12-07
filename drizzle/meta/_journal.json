@@ -155,6 +155,13 @@
       "when": 1796454834334,
       "tag": "0021_paid_seeding",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796641986838,
+      "tag": "0022_invites_credits",
+      "breakpoints": true
     }
   ]
 }

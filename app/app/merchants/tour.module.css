@@ -1,0 +1,113 @@
+/* The tour sits over the page: a dimmed screen with one part lit, and a box
+   beside it. Only the box takes clicks. */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  font-family: var(--font-body);
+}
+
+.spot {
+  position: fixed;
+  border-radius: var(--radius-surface);
+  box-shadow: 0 0 0 200vmax oklch(0% 0 0 / 0.42);
+  pointer-events: none;
+  transition:
+    top var(--duration-considered) var(--ease-standard),
+    left var(--duration-considered) var(--ease-standard),
+    width var(--duration-considered) var(--ease-standard),
+    height var(--duration-considered) var(--ease-standard);
+}
+
+.box {
+  position: fixed;
+  max-width: calc(100vw - 32px);
+  padding: 18px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  color: var(--foreground);
+  box-shadow: var(--shadow-floating);
+  transition:
+    top var(--duration-considered) var(--ease-standard),
+    left var(--duration-considered) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spot,
+  .box {
+    transition: none;
+  }
+}
+
+.box[data-side="sheet"] {
+  width: auto !important;
+  right: 16px;
+}
+
+.arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  transform: rotate(45deg);
+}
+
+.arrow[data-side="right"] {
+  left: -7px;
+  margin-top: -6px;
+  border-top: 0;
+  border-right: 0;
+}
+
+.arrow[data-side="left"] {
+  right: -7px;
+  margin-top: -6px;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.arrow[data-side="below"] {
+  top: -7px;
+  margin-left: -6px;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.arrow[data-side="above"] {
+  bottom: -7px;
+  margin-left: -6px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.count {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 500;
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-display);
+}
+
+.body {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

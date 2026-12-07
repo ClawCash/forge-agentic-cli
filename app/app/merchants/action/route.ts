@@ -45,6 +45,8 @@ const ACTIONS: Record<
     method: "GET",
   }),
   key_create: () => ({ path: "keys", method: "POST" }),
+  // The dashboard tour, finished or skipped.
+  tour_done: () => ({ path: "tour", method: "POST" }),
   // For keys, "domain" carries the key's id.
   key_revoke: (id) => ({ path: `keys/${encodeURIComponent(id)}`, method: "DELETE" }),
   // An app asking to sign in to the providers MCP, approved on its page.
