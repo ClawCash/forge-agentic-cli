@@ -1031,6 +1031,13 @@ export function SeedingView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // A paid run finishes on its own, so keep its card current until it does.
+  useEffect(() => {
+    if (!locked) return
+    const timer = window.setInterval(() => router.refresh(), 5000)
+    return () => window.clearInterval(timer)
+  }, [locked, router])
+
   const max = scan?.max_endpoints ?? 10
   const maxPrice = scan?.max_price_usd ?? 1
   // Endpoints from the last request that the scan no longer finds stay listed.
