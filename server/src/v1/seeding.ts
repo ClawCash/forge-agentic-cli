@@ -4,7 +4,7 @@ import {
   type FoundPayment,
   USDC_BASE,
 } from "./chains.ts"
-import type { SeedingRequest, SeedingResult } from "./store.ts"
+import type { ApiReview, SeedingRequest, SeedingResult } from "./store.ts"
 
 // Paid seeding. A verified provider picks endpoints, pays a quote in USDC on
 // Base, and 402reviews' seeding agent pays for real calls to each one and
@@ -23,6 +23,12 @@ export const DEFAULT_RUN_FEE_USD = 3
 
 // A request in one of these blocks a new one for the same API.
 export const ACTIVE_SEEDING = ["open", "awaiting_payment", "queued", "running"]
+
+// What runs each paid job. Reports name it, so a provider knows which agent
+// their API was tried by.
+export const SEEDING_HARNESS = "Claude Managed Agents"
+export const SEEDING_MODEL = "claude-opus-5-5"
+const RAN = ["running", "done", "failed"]
 
 export const RUN_NOT_RESULT =
   "You're paying for the run. We publish whatever we find, good or bad. Results aren't guaranteed."
@@ -75,10 +81,40 @@ export type PayLinks = { apiUrl?: string; daimo?: boolean }
 export const x402PayUrl = (apiUrl: string, id: string) =>
   `${apiUrl}/v1/merchant/seeding/${encodeURIComponent(id)}/x402`
 
+// What a seeded review found, for the run's report. Notes held for
+// moderation stay out.
+function reviewReport(review: ApiReview) {
+  const returned = review.outputShape?.fields ?? null
+  const advertised = review.advertisedFields ?? null
+  return {
+    id: review.id,
+    task: review.task,
+    result: review.result,
+    listing: review.listing,
+    satisfaction: review.satisfaction,
+    problems: review.problems,
+    promised: review.promised,
+    delivered: review.delivered,
+    note: review.noteStatus === "clean" ? review.note : null,
+    price_usd: review.priceUsd,
+    latency_ms: review.latencyMs,
+    output_status: review.outputStatus,
+    output_type: review.outputType,
+    output_bytes: review.outputBytes,
+    fields_returned: returned,
+    fields_missing:
+      returned && advertised
+        ? advertised.filter((field) => !returned.includes(field))
+        : null,
+    created_at: review.createdAt.toISOString(),
+  }
+}
+
 export function seedingView(
   request: SeedingRequest,
   results: SeedingResult[] = [],
-  links: PayLinks = {}
+  links: PayLinks = {},
+  reviews: Map<string, ApiReview> = new Map()
 ) {
   const unpaid =
     request.status === "awaiting_payment" &&
@@ -115,14 +151,21 @@ export function seedingView(
     payment_transaction: request.paymentTransaction ?? null,
     started_at: iso(request.startedAt),
     finished_at: iso(request.finishedAt),
+    agent: RAN.includes(request.status)
+      ? { harness: SEEDING_HARNESS, model: SEEDING_MODEL }
+      : null,
     results: results
       .filter((result) => result.requestId === request.id)
-      .map((result) => ({
-        url: result.url,
-        outcome: result.outcome,
-        review_id: result.reviewId,
-        detail: result.detail,
-      })),
+      .map((result) => {
+        const review = result.reviewId ? reviews.get(result.reviewId) : undefined
+        return {
+          url: result.url,
+          outcome: result.outcome,
+          review_id: result.reviewId,
+          detail: result.detail,
+          review: review ? reviewReport(review) : null,
+        }
+      }),
     created_at: iso(request.createdAt),
     updated_at: iso(request.updatedAt),
   }

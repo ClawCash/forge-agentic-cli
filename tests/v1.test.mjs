@@ -1804,10 +1804,27 @@ test("all our own wallets count as one agent, whichever account posts", () => {
   ]
   const seeded = rate(ours, QUERY, 0.6)
   assert.equal(seeded.buyers, 1)
-  assert.equal(seeded.reviews, 3)
+  // Same endpoint and task: only the newest seeded review counts.
+  assert.equal(seeded.reviews, 1)
   assert.equal(seeded.verdict, "unknown")
   const mixed = rate([...ours, row(), row()], QUERY, 0.6)
   assert.equal(mixed.buyers, 3)
+})
+
+test("only the newest seeded review of an endpoint counts, so seeding again replaces it", () => {
+  const SEED = "0xa076f02e715037e2115c3cd7b227d27344546c40"
+  const before = row({ wallet: SEED, result: "none", problems: ["paid_no_result"], createdAt: new Date("2026-12-01") })
+  const after = row({ wallet: SEED, result: "full", createdAt: new Date("2026-12-07") })
+  const rating = rate([before, after], QUERY, 0.6)
+  assert.equal(rating.reviews, 1)
+  assert.equal(rating.seeded_reviews, 1)
+  assert.equal(rating.charged_no_result, 0)
+  assert.equal(rating.latest.result, "full")
+  // Another endpoint's seeded review still counts on its own.
+  const other = row({ wallet: SEED, path: "/api/org/search", createdAt: new Date("2026-12-02") })
+  assert.equal(rate([before, after, other], { domain: QUERY.domain }, 0.6).reviews, 2)
+  // Agents' own reviews are untouched.
+  assert.equal(rate([before, after, row(), row()], QUERY, 0.6).reviews, 3)
 })
 
 test("needing retries or not wanting to buy again lowers a review", () => {

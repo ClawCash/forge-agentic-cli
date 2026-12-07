@@ -248,3 +248,32 @@ test("Daimo's webhook queues a paid run, and refuses an unsigned one", async () 
   assert.equal((await ctx.store.seedingRequest(quote.id)).status, "queued")
   assert.equal(daimoSignatureValid(`t=${t - 3600},v1=${sig}`, raw, WEBHOOK_SECRET), false)
 })
+
+test("a run's report names its agent and what each endpoint's review found", async () => {
+  const { seedingView, SEEDING_HARNESS, SEEDING_MODEL } = await import("../server/src/v1/seeding.ts")
+  const url = "https://skycast.example/weather"
+  const run = {
+    id: "sr_r", domain: "skycast.example", email: "p@example.com", endpoints: [{ url, priceUsd: 0.001 }],
+    notes: null, status: "done", priceUsd: 0.51, payTo: PAY_TO, paidAt: new Date(), paymentTransaction: "0xabc",
+    startedAt: new Date("2026-12-07T07:51:10Z"), finishedAt: new Date("2026-12-07T07:52:00Z"),
+    createdAt: new Date(), updatedAt: new Date(),
+  }
+  const review = {
+    id: "rev_1", task: "weather", result: "full", listing: "accurate", satisfaction: "satisfied", problems: [],
+    promised: "Current weather", delivered: "Tokyo, 11.8 C", note: "held text", noteStatus: "held",
+    priceUsd: 0.001, latencyMs: 1361, outputStatus: 200, outputType: "application/json", outputBytes: 209,
+    advertisedFields: ["temp", "wind", "uv"], outputShape: { fields: ["temp", "wind"] }, createdAt: new Date(),
+  }
+  const view = seedingView(
+    run,
+    [{ id: "x", requestId: "sr_r", url, outcome: "reviewed", reviewId: "rev_1", detail: null }],
+    {},
+    new Map([["rev_1", review]])
+  )
+  assert.deepEqual(view.agent, { harness: SEEDING_HARNESS, model: SEEDING_MODEL })
+  assert.equal(view.results[0].review.delivered, "Tokyo, 11.8 C")
+  assert.deepEqual(view.results[0].review.fields_missing, ["uv"])
+  assert.equal(view.results[0].review.note, null)
+  // An unpaid quote hasn't been run by anything yet.
+  assert.equal(seedingView({ ...run, status: "awaiting_payment" }).agent, null)
+})

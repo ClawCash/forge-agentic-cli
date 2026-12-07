@@ -102,6 +102,22 @@ const SEED_AGENT = "agent-reviews-seed"
 const agentOf = (row: ApiReview) =>
   isSeeded(row) ? SEED_AGENT : (row.userId ?? row.wallet)
 
+// A provider can pay for seeding again after fixing its API, so only the
+// newest seeded review of each endpoint and task counts. Older ones stay
+// published; they just stop rating it.
+const seedKey = (row: ApiReview) => `${row.domain}|${row.path}|${row.task}`
+export function latestSeeded(rows: ApiReview[]) {
+  const newest = new Map<string, ApiReview>()
+  for (const row of rows) {
+    if (!isSeeded(row)) continue
+    const kept = newest.get(seedKey(row))
+    if (!kept || row.createdAt.getTime() > kept.createdAt.getTime()) {
+      newest.set(seedKey(row), row)
+    }
+  }
+  return rows.filter((row) => !isSeeded(row) || newest.get(seedKey(row)) === row)
+}
+
 const voterOf = (row: ApiReview) => `${agentOf(row)}|${row.path}|${row.task}`
 
 // Each agent gets one vote per endpoint and task: the average of all its
@@ -424,7 +440,7 @@ export const PARENT_TASK: Record<string, string> = { news: "web-search" }
 // agents beat one.
 export function standing(rows: ApiReview[], prior: number, now = Date.now()) {
   const votes = new Map<string, Scored[]>()
-  for (const e of score(rows, { domain: "", path: "" }, now)) {
+  for (const e of score(latestSeeded(rows), { domain: "", path: "" }, now)) {
     const key = agentOf(e.row)
     votes.set(key, [...(votes.get(key) ?? []), e])
   }
@@ -458,6 +474,7 @@ export function rate(
   prior: number,
   now = Date.now()
 ): Rating {
+  rows = latestSeeded(rows)
   let ratedFor = query.task ?? null
   let sameTask = ratedFor ? rows.filter((row) => row.task === ratedFor) : rows
   const parent = ratedFor ? PARENT_TASK[ratedFor] : undefined

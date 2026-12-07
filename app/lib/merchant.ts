@@ -49,14 +49,39 @@ export interface SeedingRequest {
   payment_transaction: string | null
   started_at: string | null
   finished_at: string | null
+  // The agent that ran it, once it has started.
+  agent?: { harness: string; model: string } | null
   results: {
     url: string
     outcome: "reviewed" | "failed" | "not_run"
     review_id: string | null
     detail: string | null
+    // What the published review found.
+    review?: SeedReview | null
   }[]
   created_at: string
   updated_at: string
+}
+
+// One seeded review, as a run's report shows it.
+export interface SeedReview {
+  id: string
+  task: string
+  result: string
+  listing: string
+  satisfaction: string
+  problems: string[]
+  promised: string | null
+  delivered: string | null
+  note: string | null
+  price_usd: number | null
+  latency_ms: number | null
+  output_status: number | null
+  output_type: string | null
+  output_bytes: number | null
+  fields_returned: string[] | null
+  fields_missing: string[] | null
+  created_at: string
 }
 
 // A paid endpoint found in the API's openapi.json or /.well-known/x402.

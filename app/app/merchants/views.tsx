@@ -955,28 +955,279 @@ const OUTCOME: Record<SeedingRequest["results"][number]["outcome"], { label: str
   not_run: { label: "Not run", tone: "neutral" },
 }
 
-// What the last run did with each endpoint.
-function RunResults({ request }: { request: SeedingRequest }) {
+// In UTC, so the server and the browser print the same thing.
+const stamp = (iso: string) =>
+  `${new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })} UTC`
+
+// "41 s", "3 min 5 s".
+const lasted = (from: string, to: string) => {
+  const seconds = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000))
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}
+
+// claude-opus-5-5 reads as Opus 5.5.
+const modelName = (id: string) => {
+  const name = id.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2")
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+const LISTING: Record<string, string> = {
+  accurate: "Listing accurate",
+  overstated: "Listing overstated",
+  misleading: "Listing misleading",
+}
+
+const PROBLEM_WORDS: Record<string, string> = {
+  incomplete: "Incomplete results",
+  wrong_data: "Wrong data",
+  malformed: "Malformed response",
+  stale: "Out-of-date data",
+  unsupported_input: "Rejected a listed input",
+  slow: "Slow",
+  paid_no_result: "Charged with no result",
+}
+
+const bytes = (n: number) => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(1)} KB`)
+
+// One endpoint in a run's report: what it promised and what came back.
+function EndpointReport({ result, publicUrl }: { result: SeedingRequest["results"][number]; publicUrl: string }) {
+  const outcome = OUTCOME[result.outcome] ?? OUTCOME.not_run
+  const review = result.review
+  const verdict = review ? (RESULT[review.result as ApiReview["result"]] ?? null) : null
+  const response = review
+    ? [
+        review.output_status ? `HTTP ${review.output_status}` : null,
+        review.output_type,
+        typeof review.output_bytes === "number" ? bytes(review.output_bytes) : null,
+        typeof review.latency_ms === "number" ? `${(review.latency_ms / 1000).toFixed(1)} s` : null,
+        typeof review.price_usd === "number" ? `${money(review.price_usd)} a call` : null,
+      ].filter(Boolean)
+    : []
   return (
-    <div>
-      <p className={styles.scanNote}>Last run, {day(request.finished_at ?? request.updated_at)}</p>
-      <ul className={styles.requests}>
-        {request.results.map((result) => {
-          const outcome = OUTCOME[result.outcome] ?? OUTCOME.not_run
+    <li className={styles.reportEndpoint}>
+      <div className={styles.reportEndpointHead}>
+        <code>{new URL(result.url).pathname || "/"}</code>
+        <span className={styles.reportBadges}>
+          {verdict && (
+            <Badge tone={verdict.tone} size="sm">
+              {verdict.label}
+            </Badge>
+          )}
+          {!review && (
+            <Badge tone={outcome.tone} size="sm">
+              {outcome.label}
+            </Badge>
+          )}
+        </span>
+      </div>
+      {review ? (
+        <dl className={styles.reportFacts}>
+          {review.promised && (
+            <div>
+              <dt>Promised</dt>
+              <dd>{review.promised}</dd>
+            </div>
+          )}
+          {review.delivered && (
+            <div>
+              <dt>Delivered</dt>
+              <dd>{review.delivered}</dd>
+            </div>
+          )}
+          {review.fields_returned && (
+            <div>
+              <dt>Fields</dt>
+              <dd>
+                {review.fields_returned.length} returned
+                {review.fields_missing && review.fields_missing.length > 0
+                  ? `, missing ${review.fields_missing.join(", ")}`
+                  : review.fields_missing
+                    ? ", none missing"
+                    : ""}
+              </dd>
+            </div>
+          )}
+          {response.length > 0 && (
+            <div>
+              <dt>Response</dt>
+              <dd>{response.join(" · ")}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Verdict</dt>
+            <dd>
+              {[
+                LISTING[review.listing] ?? null,
+                review.satisfaction === "satisfied" ? "Agent satisfied" : review.satisfaction === "unsatisfied" ? "Agent not satisfied" : null,
+                ...review.problems.map((problem) => PROBLEM_WORDS[problem] ?? problem.replace(/_/g, " ")),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </dd>
+          </div>
+          {review.note && (
+            <div>
+              <dt>Note</dt>
+              <dd>{review.note}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Review</dt>
+            <dd>
+              <a href={publicUrl} target="_blank" rel="noreferrer">
+                Published {stamp(review.created_at)}
+              </a>
+            </dd>
+          </div>
+        </dl>
+      ) : (
+        result.detail && <p className={styles.scanNote}>{result.detail}</p>
+      )}
+    </li>
+  )
+}
+
+// A run's full report: when, by what agent, for how much, and each endpoint.
+function RunReport({ request, publicUrl }: { request: SeedingRequest; publicUrl: string }) {
+  const results = request.endpoints.map(
+    (endpoint) =>
+      request.results.find((result) => result.url === endpoint.url) ?? {
+        url: endpoint.url,
+        outcome: "not_run" as const,
+        review_id: null,
+        detail: PAID_SEEDING.includes(request.status) ? "Waiting for the agent." : null,
+        review: null,
+      }
+  )
+  return (
+    <div className={styles.report}>
+      <dl className={styles.reportFacts}>
+        {request.started_at && (
+          <div>
+            <dt>Started</dt>
+            <dd>{stamp(request.started_at)}</dd>
+          </div>
+        )}
+        {request.started_at && request.finished_at && (
+          <div>
+            <dt>Took</dt>
+            <dd>{lasted(request.started_at, request.finished_at)}</dd>
+          </div>
+        )}
+        {request.agent && (
+          <div>
+            <dt>Agent</dt>
+            <dd>
+              {request.agent.harness}, {modelName(request.agent.model)}
+            </dd>
+          </div>
+        )}
+        {request.price_usd !== null && (
+          <div>
+            <dt>Paid</dt>
+            <dd>
+              {money(request.price_usd)} USDC
+              {request.payment_transaction && (
+                <>
+                  {" · "}
+                  <a href={`https://basescan.org/tx/${request.payment_transaction}`} target="_blank" rel="noreferrer">
+                    Basescan
+                  </a>
+                </>
+              )}
+            </dd>
+          </div>
+        )}
+        {request.notes && (
+          <div>
+            <dt>Instructions</dt>
+            <dd>{request.notes}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Run</dt>
+          <dd>
+            <code>{request.id}</code>
+          </dd>
+        </div>
+      </dl>
+      <ul className={styles.reportEndpoints}>
+        {results.map((result) => (
+          <EndpointReport key={result.url} result={result} publicUrl={publicUrl} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// Every run so far, newest first. Each opens to its report.
+function PastRuns({ runs, publicUrl }: { runs: SeedingRequest[]; publicUrl: string }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const reduce = useReducedMotion()
+  return (
+    <Card
+      title="Past runs"
+      description="Each run's report: when it ran, the agent that ran it, and what every endpoint promised and returned. Only the newest seeded review of an endpoint counts toward its rating, so you can fix your API and run again."
+    >
+      <ul className={styles.runs}>
+        {runs.map((run) => {
+          const status = SEED_STATUS[run.status] ?? SEED_STATUS.open
+          const expanded = open === run.id
+          const when = run.finished_at ?? run.started_at ?? run.paid_at ?? run.created_at
+          const reviewed = run.results.filter((result) => result.outcome === "reviewed").length
           return (
-            <li key={result.url}>
-              <span className={styles.requestText}>
-                <code>{new URL(result.url).pathname || "/"}</code>
-                {result.detail && <small>{result.detail}</small>}
-              </span>
-              <Badge tone={outcome.tone} size="sm">
-                {outcome.label}
-              </Badge>
+            <li key={run.id}>
+              <button
+                type="button"
+                className={styles.runRow}
+                aria-expanded={expanded}
+                onClick={() => setOpen(expanded ? null : run.id)}
+              >
+                <span className={styles.requestText}>
+                  <span>{stamp(when)}</span>
+                  <small>
+                    {[
+                      run.endpoints.map((endpoint) => new URL(endpoint.url).pathname || "/").join(", "),
+                      run.status === "done" ? `${reviewed} of ${run.endpoints.length} reviewed` : null,
+                      run.price_usd !== null ? money(run.price_usd) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+                <span className={styles.runRowEnd}>
+                  <Badge tone={status.tone} size="sm">
+                    {status.label}
+                  </Badge>
+                  <span className={styles.runChevron} data-open={expanded || undefined} aria-hidden="true" />
+                </span>
+              </button>
+              <AnimatePresence initial={false}>
+                {expanded && (
+                  <motion.div
+                    key="report"
+                    initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                    animate={reduce ? { opacity: 1 } : { height: "auto", opacity: 1 }}
+                    exit={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                    transition={reduce ? { duration: 0 } : motionTokens.spring.smooth}
+                    style={{ overflow: "hidden" }}
+                  >
+                    <RunReport request={run} publicUrl={publicUrl} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </li>
           )
         })}
       </ul>
-    </div>
+    </Card>
   )
 }
 
@@ -984,32 +1235,35 @@ function RunResults({ request }: { request: SeedingRequest }) {
 // openapi.json and /.well-known/x402, with a box beside each cheap enough one.
 export function SeedingView({
   claim,
-  request,
+  requests,
   publicUrl,
 }: {
   claim: Claim
-  request: SeedingRequest | null
+  requests: SeedingRequest[]
   publicUrl: string
 }) {
   const router = useRouter()
+  // The run being set up or paid for now; everything else is a past run.
+  const request = requests.find((r) => ACTIVE_SEEDING.includes(r.status)) ?? null
+  const past = requests.filter((r) => r !== request || PAID_SEEDING.includes(r.status))
+  // A new run starts from the last one's endpoints, so running again is one click.
+  const last = request ?? requests[0] ?? null
   const [scan, setScan] = useState<EndpointScan | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [extra, setExtra] = useState<FoundEndpoint[]>([])
   const [picked, setPicked] = useState<Set<string>>(
-    () => new Set(request?.endpoints.map((endpoint) => endpoint.url) ?? [])
+    () => new Set(last?.endpoints.map((endpoint) => endpoint.url) ?? [])
   )
   const [adding, setAdding] = useState("")
-  const [notes, setNotes] = useState(request?.notes ?? "")
-  const [showNotes, setShowNotes] = useState(!!request?.notes)
+  const [notes, setNotes] = useState(last?.notes ?? "")
+  const [showNotes, setShowNotes] = useState(!!last?.notes)
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle")
   // Said once a send works; the request exists after it either way.
   const [sentLabel, setSentLabel] = useState("Request sent")
   const [error, setError] = useState<string | null>(null)
   const [problems, setProblems] = useState<Problem[]>([])
   const [showBlocked, setShowBlocked] = useState(false)
-  // The API's current request, if any; a finished one only shows its results.
-  const active = request && ACTIVE_SEEDING.includes(request.status) ? request : null
-  const finished = request && !active ? request : null
+  const active = request
   // Paid runs can't change. A quote can, until it's paid.
   const locked = !!active && PAID_SEEDING.includes(active.status)
   const legacy = active?.status === "open"
@@ -1042,7 +1296,7 @@ export function SeedingView({
   const maxPrice = scan?.max_price_usd ?? 1
   // Endpoints from the last request that the scan no longer finds stay listed.
   const known = new Set([...(scan?.endpoints ?? []), ...extra].map((endpoint) => endpoint.url))
-  const leftover: FoundEndpoint[] = (request?.endpoints ?? [])
+  const leftover: FoundEndpoint[] = (last?.endpoints ?? [])
     .filter((endpoint) => !known.has(endpoint.url))
     .map((endpoint) => ({
       url: endpoint.url,
@@ -1158,7 +1412,7 @@ export function SeedingView({
     return { ok, status, error: ok ? undefined : String(data.error ?? "Couldn't confirm the payment. Try again.") }
   }
 
-  const shown = active ?? finished
+  const shown = active
   const status = shown ? (SEED_STATUS[shown.status] ?? SEED_STATUS.open) : null
   const sources = scan?.sources.length
     ? scan.sources.map((source) => `${claim.domain}/${source}`).join(" and ")
@@ -1272,7 +1526,7 @@ export function SeedingView({
                 ? `Pay ${money(active.price_usd ?? 0)} to start`
                 : legacy
                   ? "Your request"
-                  : "Automated reviews"
+                  : "New run"
           }
           description={
             locked
@@ -1288,7 +1542,6 @@ export function SeedingView({
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >
           <div className={styles.requestSummary}>
-            {finished && finished.results.length > 0 && <RunResults request={finished} />}
             <dl className={styles.summary}>
               <div>
                 <dt>Endpoints</dt>
@@ -1386,6 +1639,7 @@ export function SeedingView({
           </div>
         </Card>
       </Grid>
+      {past.length > 0 && <PastRuns runs={past} publicUrl={publicUrl} />}
     </Page>
   )
 }

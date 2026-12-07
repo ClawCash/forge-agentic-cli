@@ -1,10 +1,11 @@
 import { TASKS } from "../v1/routes.ts"
+import { SEEDING_MODEL } from "../v1/seeding.ts"
 
 // The seeding agent: one Claude Managed Agents session per paid seeding
 // request. Its only tools are custom tools our worker runs, so the wallet key,
 // the reviewer key and every spending rule stay on our server.
 
-export const SEEDING_MODEL = "claude-opus-5-5"
+export { SEEDING_MODEL }
 
 export const SEEDING_SYSTEM = `You are the 402reviews seeding agent. An API provider paid 402reviews to seed honest reviews of some of their paid endpoints. They paid for the run, not for a result: report exactly what you find, good or bad.
 

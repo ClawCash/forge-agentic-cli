@@ -131,7 +131,7 @@ export default async function MerchantsPage({
       <SeedingView
         key={current.domain}
         claim={current}
-        request={(current.seeding_requests ?? [])[0] ?? null}
+        requests={current.seeding_requests ?? []}
         publicUrl={`${SITE_URL}/s/${current.domain}`}
       />
     )

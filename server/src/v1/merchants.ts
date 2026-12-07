@@ -237,8 +237,11 @@ export function merchantRoutes(deps: {
     ).allowed
 
   // A seeding request as the page and agents see it, with its ways to pay.
-  const view = (request: SeedingRequest, results: Parameters<typeof seedingView>[1] = []) =>
-    seedingView(request, results, { apiUrl: deps.baseUrl, daimo: Boolean(deps.daimo) })
+  const view = (
+    request: SeedingRequest,
+    results: Parameters<typeof seedingView>[1] = [],
+    reviews?: Parameters<typeof seedingView>[3]
+  ) => seedingView(request, results, { apiUrl: deps.baseUrl, daimo: Boolean(deps.daimo) }, reviews)
 
   // For the admin dashboard. A failure here never fails the request.
   const record = (email: string, kind: string, domain: string | null = null, detail: string | null = null) =>
@@ -280,6 +283,10 @@ export function merchantRoutes(deps: {
           [] as Awaited<ReturnType<ApiReviewStore["listPaymentFailures"]>>,
         ]
     const results = await deps.store.seedingResults(requests.map((r) => r.id))
+    // The reviews each run published, for its report.
+    const reviewIds = [...new Set(results.flatMap((r) => (r.reviewId ? [r.reviewId] : [])))]
+    const found = await Promise.all(reviewIds.map((id) => deps.store.getReview(id).catch(() => null)))
+    const reviews = new Map(found.flatMap((review) => (review ? [[review.id, review] as const] : [])))
     return {
       domain: claim.domain,
       status: claim.status,
@@ -294,7 +301,7 @@ export function merchantRoutes(deps: {
       ...(verified && {
         profile: profileView(profile.get(claim.domain)),
         seeding_requests: requests.map((request) =>
-          view(request, results)
+          view(request, results, reviews)
         ),
         // Payments agents say failed without a charge. Unverified, so they
         // never move a rating, but they point at a real bottleneck.
