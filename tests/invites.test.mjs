@@ -19,7 +19,8 @@ const auth = (token) => ({ headers: { Authorization: `Bearer ${token}` } })
 // Atomic USDC per call for each path, on any domain that's live.
 const PRICES = { "/search": "10000", "/scrape": "20000", "/enrich": "50000" }
 
-function setup({ welcomeSeeds = 0 } = {}) {
+// `specOn` says which hosts publish the openapi.json; all of them by default.
+function setup({ welcomeSeeds = 0, specOn = () => true } = {}) {
   const store = memoryApiReviewStore()
   const inbox = []
   const mails = []
@@ -48,7 +49,7 @@ function setup({ welcomeSeeds = 0 } = {}) {
       // Every API publishes the same three paid paths, unpriced, so their
       // price is read from the endpoint itself.
       fetch: async (url) =>
-        String(url).endsWith("/openapi.json")
+        String(url).endsWith("/openapi.json") && specOn(new URL(String(url)).hostname)
           ? Response.json({ openapi: "3.1.0", paths: Object.fromEntries(Object.keys(PRICES).map((path) => [path, { post: { "x-payment-info": { protocols: [{ x402: {} }] } } }])) })
           : new Response("missing", { status: 404 }),
       assertPublic: async () => {},
@@ -238,4 +239,39 @@ test("free seeds go to whole endpoints, the priciest first, and a site is its re
   assert.deepEqual(marked.map((e) => [e.url, Boolean(e.free)]), [["a", false], ["b", true], ["c", true]])
   assert.equal(siteOf("api.example.co.uk"), "example.co.uk")
   assert.equal(siteOf("one.onrender.com"), "one.onrender.com")
+})
+
+test("an API claimed as a bare domain but served from www. is still found and earns its welcome seed", async () => {
+  const ctx = setup({ welcomeSeeds: 1, specOn: (host) => host === "www.beta.com" })
+  ctx.live.add("www.beta.com")
+  const token = await signIn(ctx, "b@beta.com")
+  await verify(ctx, token, "beta.com")
+  assert.equal((await me(ctx, token)).free_seeds, 1)
+  const scan = await (await ctx.app.request("/v1/merchant/claims/beta.com/endpoints", auth(token))).json()
+  assert.ok(scan.endpoints.some((endpoint) => endpoint.url === "https://www.beta.com/search"))
+})
+
+test("endpoints that answer with live prices earn the welcome seed even when no scan finds them", async () => {
+  const ctx = setup({ welcomeSeeds: 1, specOn: () => false })
+  ctx.live.add("api.gamma.com")
+  const token = await signIn(ctx, "g@gamma.com")
+  await verify(ctx, token, "api.gamma.com")
+  // Nothing published to scan, so nothing earned yet.
+  assert.equal((await me(ctx, token)).free_seeds, 0)
+  // Asking for a run, say from a coding agent with the URLs, proves it live.
+  const run = await (
+    await ctx.app.request("/v1/merchant/claims/api.gamma.com/seeding", json({ endpoints: ["https://api.gamma.com/search"] }, token))
+  ).json()
+  assert.equal(run.status, "queued")
+  assert.equal(run.price_usd, 0)
+  assert.equal(run.free_endpoints, 1)
+})
+
+test("a dead endpoint can't be quoted, so it earns nothing", async () => {
+  const ctx = setup({ welcomeSeeds: 1, specOn: () => false })
+  const token = await signIn(ctx, "d@delta.com")
+  await verify(ctx, token, "api.delta.com")
+  const res = await ctx.app.request("/v1/merchant/claims/api.delta.com/seeding", json({ endpoints: ["https://api.delta.com/search"] }, token))
+  assert.equal(res.status, 400)
+  assert.equal((await me(ctx, token)).free_seeds, 0)
 })

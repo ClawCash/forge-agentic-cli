@@ -13,7 +13,7 @@ export const INVITE_SEEDS = 5
 export const MAX_REWARDED_INVITES = 10
 // What a newly verified merchant gets, unless SEED_WELCOME_CREDITS says
 // otherwise. Zero turns it off.
-export const DEFAULT_WELCOME_SEEDS = 3
+export const DEFAULT_WELCOME_SEEDS = 1
 
 // The site a host belongs to, so api.acme.com and docs.acme.com count as one
 // and two apps on onrender.com count as two.

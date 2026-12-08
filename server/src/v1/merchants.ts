@@ -351,6 +351,15 @@ export function merchantRoutes(deps: {
   // payment terms now, so a domain set up just to farm them doesn't. Prices
   // from a spec, or a scan from a few minutes ago, are checked against the
   // endpoints themselves.
+  // A scan of the domain, or of its www. host when the bare domain lists
+  // nothing: plenty of APIs claimed as a bare domain are served from www.
+  async function scanSite(domain: string): Promise<Scan> {
+    const found = await discover(domain)
+    if (found.endpoints.length > 0 || siteOf(domain) !== domain) return found
+    const www = await discover(`www.${domain}`).catch(() => null)
+    return www && www.endpoints.length > 0 ? www : found
+  }
+
   async function livePaid(scan: Scan | null) {
     const endpoints = scan?.endpoints ?? []
     if (
@@ -377,7 +386,14 @@ export function merchantRoutes(deps: {
   // welcome, and an invite's reward to both sides. Each email gets one
   // welcome and one invite; each site earns each of them once. Safe to call
   // again: every grant is written once.
-  async function grantEarned(email: string, domain: string, scan?: Scan | null) {
+  // `proven` skips the scan: endpoints of this domain just answered with
+  // live prices of at most SEED_MAX_PRICE_USD.
+  async function grantEarned(
+    email: string,
+    domain: string,
+    scan?: Scan | null,
+    proven = false
+  ) {
     const welcome = deps.seeding?.welcomeSeeds ?? 0
     const [invite, rows] = await Promise.all([
       deps.store.inviteFor(email),
@@ -386,8 +402,10 @@ export function merchantRoutes(deps: {
     const welcomeDue = welcome > 0 && !rows.some((row) => row.reason === "welcome")
     const inviteDue = invite?.status === "pending"
     if (!welcomeDue && !inviteDue) return
-    const found = scan !== undefined ? scan : await discover(domain).catch(() => null)
-    if (!(await livePaid(found))) return
+    if (!proven) {
+      const found = scan !== undefined ? scan : await scanSite(domain).catch(() => null)
+      if (!(await livePaid(found))) return
+    }
     const site = siteOf(domain)
     if (welcomeDue) {
       const added = await deps.store.addSeedCredit({
@@ -974,7 +992,7 @@ export function merchantRoutes(deps: {
     if (limited(c, "endpoints", 10, found.email)) {
       return c.json({ error: "Too many tries. Wait a minute." }, 429)
     }
-    const result = await discover(found.domain).catch(() => null)
+    const result = await scanSite(found.domain).catch(() => null)
     if (!result) {
       return c.json({ error: `Couldn't reach ${found.domain}. Try again.` }, 502)
     }
@@ -1126,6 +1144,14 @@ export function merchantRoutes(deps: {
       // Free endpoint seeds cover whole endpoints, the priciest first. The
       // quote is what's left; with nothing left, the run starts now.
       const id = active?.id ?? `sr_${randomUUID()}`
+      // These endpoints just answered with live prices, which proves the API
+      // is live even when a scan of the domain finds none, so seeds it has
+      // earned apply to this run.
+      if (!legacy) {
+        await grantEarned(found.email, found.domain, null, true).catch((error: Error) =>
+          console.error(`seed grant failed: ${error.message}`)
+        )
+      }
       const seeds = legacy ? null : await freeSeeds(found.email, active)
       const endpoints: SeedingRequest["endpoints"] = seeds ? applySeeds(priced, seeds.available) : priced
       const free = endpoints.filter((endpoint) => endpoint.free).length
