@@ -32,6 +32,8 @@ export interface BarChartProps {
   categoryLabel?: string;
   /** Draws the average as a reference line that springs to each new range. */
   showAverage?: boolean;
+  /** Headline at rest in place of the average, such as the latest running total. */
+  rest?: { label: string; value: number };
   /** Plot height in pixels. */
   height?: number;
   formatValue?: (value: number) => string;
@@ -226,7 +228,7 @@ function useReducedMotionSafe() {
   return !!useReducedMotion() && hydrated;
 }
 
-export function BarChart({ data, label, period, unit = "", averageLabel = "Daily average", valueLabel = "Total", categoryLabel = "Day", showAverage = true, height = 176, formatValue = value => grouped.format(value) }: BarChartProps) {
+export function BarChart({ data, label, period, unit = "", averageLabel = "Daily average", valueLabel = "Total", categoryLabel = "Day", showAverage = true, rest, height = 176, formatValue = value => grouped.format(value) }: BarChartProps) {
   const reduced = useReducedMotionSafe();
   const figure = useRef<HTMLElement>(null);
   const plot = useRef<HTMLDivElement>(null);
@@ -344,15 +346,17 @@ export function BarChart({ data, label, period, unit = "", averageLabel = "Daily
   const valueText = reading ? `${reading.label}: ${formatValue(reading.value)}${suffix}` : "No data";
   const highest = data.reduce<BarChartDatum | null>((best, item) => !best || item.value > best.value ? item : best, null);
   const lowest = data.reduce<BarChartDatum | null>((best, item) => !best || item.value < best.value ? item : best, null);
-  const summary = `${label}, ${period}. ${averageLabel} ${formatValue(Math.round(average))}${suffix}.${highest ? ` Highest ${highest.label}, ${formatValue(highest.value)}${suffix}.` : ""}${lowest && lowest !== highest ? ` Lowest ${lowest.label}, ${formatValue(lowest.value)}${suffix}.` : ""}`;
+  const restLabel = rest?.label ?? averageLabel;
+  const restValue = rest ? rest.value : Math.round(average);
+  const summary = `${label}, ${period}. ${restLabel} ${formatValue(restValue)}${suffix}.${highest ? ` Highest ${highest.label}, ${formatValue(highest.value)}${suffix}.` : ""}${lowest && lowest !== highest ? ` Lowest ${lowest.label}, ${formatValue(lowest.value)}${suffix}.` : ""}`;
   const shown = inView || reduced;
   const avoid = showAverage ? meanY : null;
 
   return <figure ref={figure} className={styles.figure} aria-labelledby={titleId}>
     <figcaption id={titleId} className={styles.srOnly}>{label}, {period}</figcaption>
     <div className={styles.header} aria-hidden="true">
-      <span className={styles.kind}><Swap text={scrubbing ? valueLabel : averageLabel} direction={1} reduced={reduced} /></span>
-      <span className={styles.value}><Roll text={formatValue(scrubbing ? data[index]!.value : Math.round(average))} direction={trend.valueWay} reduced={reduced} />{unit && <span className={styles.unit}>{unit}</span>}</span>
+      <span className={styles.kind}><Swap text={scrubbing ? valueLabel : restLabel} direction={1} reduced={reduced} /></span>
+      <span className={styles.value}><Roll text={formatValue(scrubbing ? data[index]!.value : restValue)} direction={trend.valueWay} reduced={reduced} />{unit && <span className={styles.unit}>{unit}</span>}</span>
       <span className={styles.when}><Swap text={scrubbed ? scrubbed.label : period} direction={scrubbing ? trend.indexWay : 1} reduced={reduced} /></span>
     </div>
     <div className={styles.chart} data-scrubbing={scrubbing || undefined}>
@@ -387,7 +391,7 @@ export function BarChart({ data, label, period, unit = "", averageLabel = "Daily
       <thead><tr><th scope="col">{categoryLabel}</th><th scope="col">{label}</th></tr></thead>
       <tbody>{data.map(item => <tr key={item.key}><th scope="row">{item.label}</th><td>{formatValue(item.value)}{suffix}</td></tr>)}</tbody>
     </table></div>
-    <p className={styles.srOnly} aria-live="polite" aria-atomic="true">{known.changes ? `${period}. ${averageLabel} ${formatValue(Math.round(average))}${suffix}.` : ""}</p>
+    <p className={styles.srOnly} aria-live="polite" aria-atomic="true">{known.changes ? `${period}. ${restLabel} ${formatValue(restValue)}${suffix}.` : ""}</p>
   </figure>;
 }
 

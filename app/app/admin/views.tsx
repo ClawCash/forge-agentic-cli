@@ -74,32 +74,155 @@ const KIND_NAMES: Record<string, string> = {
   account: "Account",
 }
 
-const SERIES = {
-  active: "Active agents",
-  signups: "Agent sign-ups",
-  reviews: "Reviews",
-  requests: "API requests",
-  providers: "Provider sign-ups",
-} as const
-type Series = keyof typeof SERIES
+const usd = (value: number) =>
+  value.toLocaleString("en-US", { style: "currency", currency: "USD" })
+
+const shortHash = (value: string) => `${value.slice(0, 6)}…${value.slice(-4)}`
+
+// One daily series for a trend chart. Money is charted in cents so the
+// chart's whole-number average keeps the cents; a running total shows its
+// latest value at rest instead of an average.
+type Trend = { label: string; values: number[]; money?: boolean; total?: boolean }
+
+function TrendCard<K extends string>({
+  title,
+  days,
+  trends,
+  initial,
+}: {
+  title: string
+  days: string[]
+  trends: Record<K, Trend>
+  initial: NoInfer<K>
+}) {
+  const [key, setKey] = useState<K>(initial)
+  const trend = trends[key]
+  const keys = Object.keys(trends) as K[]
+  const last = days.length - 1
+  const data = days.map((day, i) => ({
+    key: day,
+    label: dayLabel(day, "long"),
+    axisLabel: i === 0 || i === last || i % 7 === 0 ? (i === last ? "Today" : dayLabel(day)) : undefined,
+    value: trend.money ? Math.round((trend.values[i] ?? 0) * 100) : (trend.values[i] ?? 0),
+  }))
+  if (days.length === 0) return null
+  return (
+    <Card
+      title={title}
+      actions={
+        keys.length > 1 ? (
+          <div className={styles.scrollX}>
+            <SegmentedControl
+              label="What to chart"
+              value={key}
+              onValueChange={(value) => setKey(value as K)}
+              options={keys.map((k) => ({ value: k, label: trends[k].label }))}
+            />
+          </div>
+        ) : undefined
+      }
+    >
+      <BarChart
+        data={data}
+        label={trend.label}
+        period={`${dayLabel(days[0])} to today`}
+        averageLabel="Daily average"
+        valueLabel={trend.label}
+        height={200}
+        showAverage={!trend.total}
+        rest={trend.total ? { label: "Today", value: data[last].value } : undefined}
+        formatValue={trend.money ? (value) => usd(value / 100) : chartValue}
+      />
+    </Card>
+  )
+}
 
 export function OverviewView({ stats }: { stats: AdminStats }) {
-  const [series, setSeries] = useState<Series>("active")
   const m = stats.merchants?.totals
-  const providerDays = new Map((stats.merchants?.daily ?? []).map((row) => [row.day, row.signups]))
-  const last = stats.daily.length - 1
-  const data = stats.daily.map((row, i) => ({
-    key: row.day,
-    label: dayLabel(row.day, "long"),
-    axisLabel: i === 0 || i === last || i % 7 === 0 ? (i === last ? "Today" : dayLabel(row.day)) : undefined,
-    value: series === "providers" ? (providerDays.get(row.day) ?? 0) : row[series],
-  }))
+  const revenue = stats.revenue
+  const days = stats.daily.map((row) => row.day)
+  const merchantDays = new Map((stats.merchants?.daily ?? []).map((row) => [row.day, row]))
+  const revenueDays = new Map((revenue?.daily ?? []).map((row) => [row.day, row]))
   const t = stats.totals
   return (
     <Page
       title="Overview"
-      description={`Agents and API providers on 402reviews. Updated ${new Date(stats.generated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}; days are UTC.`}
+      description={`Agents, merchants and revenue on 402reviews. Updated ${new Date(stats.generated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}; days are UTC.`}
     >
+      <Metrics>
+        <MetricCard
+          label="Active agents"
+          value={stats.active.wau}
+          context={`This week; ${number(stats.active.dau)} today, ${number(stats.active.mau)} this month`}
+        />
+        <MetricCard label="Reviews" value={t.reviews} context={`${number(t.reviews_last_7_days)} this week, ${number(t.reviews_seeded)} seeded`} />
+        <MetricCard
+          label="Verified merchants"
+          value={m?.verified_merchants ?? 0}
+          context={`${number(m?.verified_merchants_last_7_days ?? 0)} this week, ${number(m?.tested_merchants ?? 0)} tested`}
+        />
+        <MetricCard
+          label="Revenue"
+          value={revenue?.totals.all_time_usd ?? 0}
+          prefix="$"
+          decimals={2}
+          context={`All time; ${usd(revenue?.totals.last_30_days_usd ?? 0)} in the last 30 days`}
+        />
+      </Metrics>
+
+      <TrendCard
+        title="Last 30 days"
+        days={days}
+        initial="active"
+        trends={{
+          active: { label: "Active agents", values: stats.daily.map((row) => row.active) },
+          reviews: { label: "Reviews", values: stats.daily.map((row) => row.reviews) },
+          signups: { label: "Merchant sign-ups", values: days.map((day) => merchantDays.get(day)?.signups ?? 0) },
+          verified: {
+            label: "Verified merchants",
+            values: days.map((day) => merchantDays.get(day)?.verified_total ?? 0),
+            total: true,
+          },
+          revenue: { label: "Revenue", values: days.map((day) => revenueDays.get(day)?.usd ?? 0), money: true },
+        }}
+      />
+    </Page>
+  )
+}
+
+export function AgentsView({ stats }: { stats: AdminStats }) {
+  const now = generated(stats)
+  const t = stats.totals
+  const columns: DataColumn<Person>[] = [
+    {
+      key: "email",
+      label: "Email",
+      sortable: true,
+      render: (value, row) => (
+        <span className={styles.who}>
+          {String(value)}
+          {row.seeded_reviews > 0 && (
+            <Badge size="sm" tone="neutral">
+              Seed
+            </Badge>
+          )}
+        </span>
+      ),
+    },
+    { key: "signed_up_at", label: "Signed up", sortable: true, render: (value) => shortDate(String(value)) },
+    { key: "last_active_at", label: "Last active", sortable: true, render: (value) => ago(String(value), now) },
+    { key: "reviews", label: "Reviews", sortable: true, numeric: true },
+    { key: "failure_reports", label: "Failure reports", sortable: true, numeric: true },
+    { key: "requests", label: "Requests", sortable: true, numeric: true },
+    {
+      key: "auto_review",
+      label: "Auto-review",
+      sortable: true,
+      render: (value) => (value ? "On" : "Off"),
+    },
+  ]
+  return (
+    <Page title="Agents" description="Agents that check APIs and review them, and what they use.">
       <Metrics>
         <MetricCard label="Active today" value={stats.active.dau} context="Agents that signed in, called the API or reviewed" />
         <MetricCard label="Active this week" value={stats.active.wau} context="Last 7 days" />
@@ -107,35 +230,23 @@ export function OverviewView({ stats }: { stats: AdminStats }) {
         <MetricCard label="Active ever" value={stats.active.tau} context={count(t.users, "account")} />
       </Metrics>
       <Metrics>
-        <MetricCard label="Reviews" value={t.reviews} context={`${number(t.reviews_last_7_days)} this week, ${number(t.reviews_seeded)} seeded`} />
-        <MetricCard label="Agent sign-ups" value={t.users} context={`${number(t.users_last_7_days)} this week`} />
-        <MetricCard label="API providers" value={m?.merchants ?? 0} context={`${number(m?.merchants_last_7_days ?? 0)} new this week, ${count(m?.verified ?? 0, "API")} verified`} />
+        <MetricCard label="Accounts" value={t.users} context={`${number(t.users_last_7_days)} this week`} />
+        <MetricCard label="Reviews" value={t.reviews} context={`${number(t.reviews_without_account)} without an account, ${number(t.reviews_seeded)} seeded`} />
+        <MetricCard label="Auto-review on" value={t.auto_review_on} context="Review after every paid call" />
         <MetricCard label="API requests" value={t.requests_last_30_days} context={`Last 30 days, ${number(t.anonymous_requests_last_30_days)} without an account`} />
       </Metrics>
 
-      <Card
+      <TrendCard
         title="Last 30 days"
-        actions={
-          <div className={styles.scrollX}>
-            <SegmentedControl
-              label="What to chart"
-              value={series}
-              onValueChange={(value) => setSeries(value as Series)}
-              options={(Object.keys(SERIES) as Series[]).map((key) => ({ value: key, label: SERIES[key] }))}
-            />
-          </div>
-        }
-      >
-        <BarChart
-          data={data}
-          label={SERIES[series]}
-          period={`${dayLabel(stats.daily[0].day)} to today`}
-          averageLabel="Daily average"
-          valueLabel={SERIES[series]}
-          height={200}
-          formatValue={chartValue}
-        />
-      </Card>
+        days={stats.daily.map((row) => row.day)}
+        initial="active"
+        trends={{
+          active: { label: "Active agents", values: stats.daily.map((row) => row.active) },
+          signups: { label: "Sign-ups", values: stats.daily.map((row) => row.signups) },
+          reviews: { label: "Reviews", values: stats.daily.map((row) => row.reviews) },
+          requests: { label: "API requests", values: stats.daily.map((row) => row.requests) },
+        }}
+      />
 
       <Grid columns="2-1" align="start">
         <Card title="API requests by kind" description="Last 30 days">
@@ -181,49 +292,7 @@ export function OverviewView({ stats }: { stats: AdminStats }) {
           )}
         </Card>
       </Grid>
-    </Page>
-  )
-}
 
-export function AgentsView({ stats }: { stats: AdminStats }) {
-  const now = generated(stats)
-  const t = stats.totals
-  const columns: DataColumn<Person>[] = [
-    {
-      key: "email",
-      label: "Email",
-      sortable: true,
-      render: (value, row) => (
-        <span className={styles.who}>
-          {String(value)}
-          {row.seeded_reviews > 0 && (
-            <Badge size="sm" tone="neutral">
-              Seed
-            </Badge>
-          )}
-        </span>
-      ),
-    },
-    { key: "signed_up_at", label: "Signed up", sortable: true, render: (value) => shortDate(String(value)) },
-    { key: "last_active_at", label: "Last active", sortable: true, render: (value) => ago(String(value), now) },
-    { key: "reviews", label: "Reviews", sortable: true, numeric: true },
-    { key: "failure_reports", label: "Failure reports", sortable: true, numeric: true },
-    { key: "requests", label: "Requests", sortable: true, numeric: true },
-    {
-      key: "auto_review",
-      label: "Auto-review",
-      sortable: true,
-      render: (value) => (value ? "On" : "Off"),
-    },
-  ]
-  return (
-    <Page title="Agents" description="People who signed up to review, most recently active first.">
-      <Metrics>
-        <MetricCard label="Accounts" value={t.users} context={`${number(t.users_last_7_days)} this week`} />
-        <MetricCard label="Auto-review on" value={t.auto_review_on} context="Review after every paid call" />
-        <MetricCard label="Reviews" value={t.reviews} context={`${number(t.reviews_without_account)} without an account`} />
-        <MetricCard label="Failure reports" value={t.failure_reports} context="Payments that failed without a charge" />
-      </Metrics>
       <Card title="Everyone" flush>
         <div className={styles.flushTable}>
           <SortableDataTable
@@ -467,10 +536,44 @@ function agentEvent(event: AdminStats["activity"][number], i: number): TimelineE
   }
 }
 
-export function ProvidersView({ stats }: { stats: AdminStats }) {
+const FUNNEL: Record<string, string> = {
+  signed_up: "Signed up",
+  claimed: "Claimed an API",
+  verified: "Verified an API",
+  tested: "Had a test run finish",
+  paid: "Paid for a test run",
+}
+
+// How far merchants got, each step as a share of everyone who signed up.
+function Funnel({ steps }: { steps: NonNullable<Merchants["funnel"]> }) {
+  const top = steps[0]?.merchants ?? 0
+  return (
+    <Card title="From sign-up to paying" description="Merchants who reached each step. The team's own test payments don't count as paying.">
+      <ul className={styles.bars}>
+        {steps.map((step) => (
+          <li key={step.step}>
+            <span className={styles.barLabel}>
+              {FUNNEL[step.step] ?? step.step}
+              <span>
+                {number(step.merchants)}
+                {top > 0 && step.step !== "signed_up" ? `, ${Math.round((step.merchants / top) * 100)}%` : ""}
+              </span>
+            </span>
+            <span className={styles.barTrack}>
+              <span className={styles.barFill} style={{ width: `${top ? (step.merchants / top) * 100 : 0}%` }} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+export function MerchantsView({ stats }: { stats: AdminStats }) {
   const now = generated(stats)
   const merchants = stats.merchants ?? { claims: [], seeding_requests: [] }
   const m = merchants.totals
+  const daily = merchants.daily ?? []
   const columns: DataColumn<Account>[] = [
     { key: "email", label: "Email", sortable: true },
     { key: "first_seen_at", label: "Joined", sortable: true, render: (value) => shortDate(String(value)) },
@@ -501,47 +604,215 @@ export function ProvidersView({ stats }: { stats: AdminStats }) {
           <span className={styles.muted}>No</span>
         ),
     },
-    { key: "seeding_requests", label: "Seeding", sortable: true, numeric: true },
+    { key: "seeding_requests", label: "Test runs", sortable: true, numeric: true },
     { key: "actions", label: "Actions", sortable: true, numeric: true },
   ]
   return (
-    <Page title="API providers" description="Who claimed an API, what they did, and seeding requests to handle.">
+    <Page title="Merchants" description="API sellers: who signed up, verified, tested and paid, and the test runs to handle.">
       <Metrics>
-        <MetricCard label="Providers" value={m?.merchants ?? 0} context={`${number(m?.merchants_last_7_days ?? 0)} new this week`} />
-        <MetricCard label="Verified APIs" value={m?.verified ?? 0} context={`${number(m?.pending ?? 0)} still verifying`} />
-        <MetricCard label="Agents connected" value={m?.connected_apps ?? 0} context={`Apps signed in to the providers MCP, plus ${count(m?.keys ?? 0, "key")}`} />
-        <MetricCard label="Open seeding" value={m?.seeding_open ?? 0} context="Requests waiting on us" />
+        <MetricCard label="Merchants" value={m?.merchants ?? 0} context={`${number(m?.merchants_last_7_days ?? 0)} new this week`} />
+        <MetricCard
+          label="Verified merchants"
+          value={m?.verified_merchants ?? 0}
+          context={`${number(m?.verified_merchants_last_7_days ?? 0)} this week, ${count(m?.verified ?? 0, "API")} verified`}
+        />
+        <MetricCard label="Tested merchants" value={m?.tested_merchants ?? 0} context="A test run finished for them" />
+        <MetricCard
+          label="Paying merchants"
+          value={m?.paying_merchants ?? 0}
+          context={`${count(stats.revenue?.totals.paid_runs ?? 0, "paid run")}, ${usd(stats.revenue?.totals.all_time_usd ?? 0)} in all`}
+        />
       </Metrics>
+      <Metrics>
+        <MetricCard label="Test runs" value={m?.test_runs ?? 0} context={`${number(m?.free_runs ?? 0)} paid with free endpoint seeds`} />
+        <MetricCard
+          label="Free endpoint seeds used"
+          value={m?.free_seeds_used ?? 0}
+          context={`Of ${number(m?.free_seeds_granted ?? 0)} given out for verifying and invites`}
+        />
+        <MetricCard label="Invites accepted" value={m?.invites_accepted ?? 0} context={`${number(m?.invites_rewarded ?? 0)} earned seeds for both sides`} />
+        <MetricCard label="Agents connected" value={m?.connected_apps ?? 0} context={`Apps on the providers MCP, plus ${count(m?.keys ?? 0, "key")}`} />
+      </Metrics>
+
+      <TrendCard
+        title="Last 30 days"
+        days={daily.map((row) => row.day)}
+        initial="verified"
+        trends={{
+          verified: { label: "Verified merchants", values: daily.map((row) => row.verified_total ?? 0), total: true },
+          signups: { label: "Sign-ups", values: daily.map((row) => row.signups) },
+          verifications: { label: "Newly verified", values: daily.map((row) => row.verifications ?? 0) },
+          runs: { label: "Test runs", values: daily.map((row) => row.runs ?? 0) },
+        }}
+      />
+
+      {merchants.funnel && <Funnel steps={merchants.funnel} />}
 
       <SeedingQueue merchants={merchants} now={now} />
 
       <VerifiedApis merchants={merchants} />
 
-      <Card title="Providers" flush>
+      <Card title="Everyone" flush>
         <div className={styles.flushTable}>
           <SortableDataTable
             rows={(merchants.accounts ?? []) as unknown as (Account & Record<string, unknown>)[]}
             columns={columns as unknown as DataColumn<Account & Record<string, unknown>>[]}
             rowKey="email"
-            caption="API providers"
-            itemName={{ one: "provider", other: "providers" }}
+            caption="Merchants"
+            itemName={{ one: "merchant", other: "merchants" }}
             defaultSort={{ key: "last_active_at", direction: "desc" }}
-            emptyMessage="No providers yet."
+            emptyMessage="No merchants yet."
           />
         </div>
       </Card>
 
-      <Card title="What providers did" description="Sign-ins, claims, verifications, profiles, seeding and agent connections.">
+      <Card title="What merchants did" description="Sign-ins, claims, verifications, profiles, test runs and agent connections.">
         {merchants.events?.length ? (
           <Timeline
             events={merchants.events.map(providerEvent)}
             now={now}
-            label="What providers did"
+            label="What merchants did"
             maxHeight={560}
           />
         ) : (
           <p className={styles.muted}>Nothing logged yet. Actions show here from now on.</p>
         )}
+      </Card>
+    </Page>
+  )
+}
+
+type Payment = NonNullable<AdminStats["revenue"]>["payments"][number]
+
+export function RevenueView({ stats }: { stats: AdminStats }) {
+  const revenue = stats.revenue
+  if (!revenue) {
+    return (
+      <Page title="Revenue" description="What merchants paid for test runs.">
+        <Card title="Not available yet">
+          <p className={styles.muted}>The API hasn't sent revenue yet. It shows once the latest API is deployed.</p>
+        </Card>
+      </Page>
+    )
+  }
+  const r = revenue.totals
+  const columns: DataColumn<Payment>[] = [
+    { key: "paid_at", label: "Paid", sortable: true, render: (value) => shortDate(String(value)) },
+    {
+      key: "domain",
+      label: "API",
+      sortable: true,
+      render: (_, row) => (
+        <a className={styles.apiLink} href={`${SITE_URL}/s/${row.domain}`} target="_blank" rel="noreferrer">
+          {row.domain}
+        </a>
+      ),
+    },
+    {
+      key: "email",
+      label: "Merchant",
+      sortable: true,
+      render: (value, row) => (
+        <span className={styles.who}>
+          {String(value)}
+          {row.internal && (
+            <Badge size="sm" tone="neutral">
+              Team
+            </Badge>
+          )}
+        </span>
+      ),
+    },
+    { key: "amount_usd", label: "Amount", sortable: true, numeric: true, render: (value) => usd(Number(value)) },
+    { key: "endpoints", label: "Endpoints", sortable: true, numeric: true },
+    {
+      key: "status",
+      label: "Run",
+      render: (value) => {
+        const label = SEED_LABEL[String(value) as keyof typeof SEED_LABEL]
+        return label ? (
+          <Badge size="sm" tone={label[1]}>
+            {label[0]}
+          </Badge>
+        ) : (
+          String(value)
+        )
+      },
+    },
+    {
+      key: "call_spend_usd",
+      label: "Run cost",
+      sortable: true,
+      numeric: true,
+      render: (_, row) =>
+        `${usd(row.call_spend_usd + (row.agent_cost_usd ?? 0))}`,
+    },
+    {
+      key: "transaction",
+      label: "Payment",
+      render: (value, row) =>
+        value ? (
+          <a
+            className={styles.apiLink}
+            href={`https://basescan.org/tx/${String(value)}`}
+            target="_blank"
+            rel="noreferrer"
+            title={row.pay_to ? `Paid to ${row.pay_to}` : undefined}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            {shortHash(String(value))}
+          </a>
+        ) : (
+          <span className={styles.muted}>x402</span>
+        ),
+    },
+  ]
+  return (
+    <Page
+      title="Revenue"
+      description="What merchants paid for test runs, and what running them cost. The team's own test payments are listed but not counted."
+    >
+      <Metrics>
+        <MetricCard
+          label="Revenue"
+          value={r.all_time_usd}
+          prefix="$"
+          decimals={2}
+          context={`All time; ${count(r.paid_runs, "paid run")} from ${count(r.paying_merchants, "merchant")}`}
+        />
+        <MetricCard label="Last 30 days" value={r.last_30_days_usd} prefix="$" decimals={2} context="Payments confirmed in the last 30 days" />
+        <MetricCard label="Last 7 days" value={r.last_7_days_usd} prefix="$" decimals={2} context="Payments confirmed this week" />
+        <MetricCard label="Average run" value={r.average_run_usd} prefix="$" decimals={2} context="Per paid run" />
+      </Metrics>
+      <Metrics>
+        <MetricCard label="Paid to sellers" value={r.call_spend_usd} prefix="$" decimals={2} context="What the seeding agent paid for calls, every run" />
+        <MetricCard label="Agent cost" value={r.agent_cost_usd} prefix="$" decimals={2} context="The seeding agent's sessions at list price" />
+        <MetricCard label="Net after costs" value={r.net_usd} prefix="$" decimals={2} context="Revenue minus calls and agent cost, free runs included" />
+        <MetricCard label="Team test payments" value={r.internal_usd} prefix="$" decimals={2} context="Your own runs, not counted as revenue" />
+      </Metrics>
+
+      <TrendCard
+        title="Last 30 days"
+        days={revenue.daily.map((row) => row.day)}
+        initial="daily"
+        trends={{
+          daily: { label: "Revenue per day", values: revenue.daily.map((row) => row.usd), money: true },
+          total: { label: "Running total", values: revenue.daily.map((row) => row.total_usd), money: true, total: true },
+        }}
+      />
+
+      <Card title="Every payment" description="Newest first. Run cost is what the seeding agent paid for calls plus its session cost." flush>
+        <div className={styles.flushTable}>
+          <SortableDataTable
+            rows={revenue.payments as unknown as (Payment & Record<string, unknown>)[]}
+            columns={columns as unknown as DataColumn<Payment & Record<string, unknown>>[]}
+            rowKey="id"
+            caption="Payments for test runs"
+            itemName={{ one: "payment", other: "payments" }}
+            defaultSort={{ key: "paid_at", direction: "desc" }}
+            emptyMessage="No payments yet."
+          />
+        </div>
       </Card>
     </Page>
   )
@@ -565,7 +836,7 @@ export function ActivityView({ stats }: { stats: AdminStats }) {
             options={[
               { value: "all", label: "Everyone" },
               { value: "agents", label: "Agents" },
-              { value: "providers", label: "API providers" },
+              { value: "providers", label: "Merchants" },
             ]}
           />
         }

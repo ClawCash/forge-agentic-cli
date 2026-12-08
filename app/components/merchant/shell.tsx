@@ -10,6 +10,7 @@ import {
   Activity,
   Building2,
   CircleDashed,
+  CircleDollarSign,
   ExternalLink,
   Gift,
   Globe,
@@ -72,6 +73,7 @@ export type NavEntry = {
     | "people"
     | "providers"
     | "activity"
+    | "revenue"
   note?: string
 }
 
@@ -86,6 +88,7 @@ const ICONS: Record<NavEntry["kind"], LucideIcon> = {
   people: Users,
   providers: Building2,
   activity: Activity,
+  revenue: CircleDollarSign,
 }
 
 const curve = (points: readonly number[]) =>

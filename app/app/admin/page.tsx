@@ -5,7 +5,7 @@ import { MerchantShell, type NavEntry, type NavSection } from "@/components/merc
 import { ADMIN_COOKIE, loadStats } from "@/lib/admin"
 import { APP_URL, SITE_URL } from "@/lib/links"
 import { SignIn } from "../merchants/sign-in"
-import { ActivityView, AgentsView, OverviewView, ProvidersView } from "./views"
+import { ActivityView, AgentsView, MerchantsView, OverviewView, RevenueView } from "./views"
 
 export const dynamic = "force-dynamic"
 
@@ -16,11 +16,14 @@ export const metadata: Metadata = {
 
 const VIEWS = {
   overview: { label: "Overview", kind: "overview" },
+  revenue: { label: "Revenue", kind: "revenue" },
+  merchants: { label: "Merchants", kind: "providers" },
   agents: { label: "Agents", kind: "people" },
-  providers: { label: "API providers", kind: "providers" },
   activity: { label: "Activity", kind: "activity" },
 } as const
 type View = keyof typeof VIEWS
+// Old links to the merchants view.
+const ALIASES: Record<string, View> = { providers: "merchants" }
 
 export default async function AdminPage({
   searchParams,
@@ -50,7 +53,8 @@ export default async function AdminPage({
   }
 
   const { stats } = result
-  const view: View = asked && asked in VIEWS ? (asked as View) : "overview"
+  const named = asked ? (ALIASES[asked] ?? asked) : undefined
+  const view: View = named && named in VIEWS ? (named as View) : "overview"
   const sections: NavSection[] = [
     {
       id: "admin",
@@ -79,8 +83,9 @@ export default async function AdminPage({
       logoutAction="/admin/logout"
     >
       {view === "overview" && <OverviewView stats={stats} />}
+      {view === "revenue" && <RevenueView stats={stats} />}
+      {view === "merchants" && <MerchantsView stats={stats} />}
       {view === "agents" && <AgentsView stats={stats} />}
-      {view === "providers" && <ProvidersView stats={stats} />}
       {view === "activity" && <ActivityView stats={stats} />}
     </MerchantShell>
   )

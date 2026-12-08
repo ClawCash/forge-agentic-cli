@@ -61,8 +61,25 @@ export interface AdminStats {
       connected_apps: number
       keys: number
       seeding_open: number
+      verified_merchants?: number
+      verified_merchants_last_7_days?: number
+      tested_merchants?: number
+      paying_merchants?: number
+      test_runs?: number
+      free_runs?: number
+      invites_accepted?: number
+      invites_rewarded?: number
+      free_seeds_granted?: number
+      free_seeds_used?: number
     }
-    daily?: { day: string; signups: number }[]
+    funnel?: { step: "signed_up" | "claimed" | "verified" | "tested" | "paid"; merchants: number }[]
+    daily?: {
+      day: string
+      signups: number
+      verifications?: number
+      verified_total?: number
+      runs?: number
+    }[]
     accounts?: {
       email: string
       first_seen_at: string
@@ -115,6 +132,38 @@ export interface AdminStats {
       created_at: string
     }[]
   }
+  // What merchants paid for test runs; older APIs may not send it yet.
+  revenue?: Revenue
+}
+
+export interface Revenue {
+  totals: {
+    all_time_usd: number
+    last_30_days_usd: number
+    last_7_days_usd: number
+    paid_runs: number
+    paying_merchants: number
+    average_run_usd: number
+    internal_usd: number
+    call_spend_usd: number
+    agent_cost_usd: number
+    net_usd: number
+  }
+  daily: { day: string; usd: number; total_usd: number }[]
+  payments: {
+    id: string
+    domain: string
+    email: string
+    amount_usd: number
+    paid_at: string
+    transaction: string | null
+    pay_to: string | null
+    endpoints: number
+    status: string
+    call_spend_usd: number
+    agent_cost_usd: number | null
+    internal: boolean
+  }[]
 }
 
 export type StatsResult =

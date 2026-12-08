@@ -18,8 +18,11 @@ import type {
   ApiUser,
   MerchantClaim,
   MerchantEvent,
+  MerchantInvite,
   PaymentFailure,
   ProviderKey,
+  SeedCredit,
+  SeedingCall,
   SeedingRequest,
   UsageClient,
   UsageDay,
@@ -239,7 +242,17 @@ export interface MerchantInput {
   events: MerchantEvent[]
   keys: ProviderKey[]
   seeding: SeedingRequest[]
+  invites?: MerchantInvite[]
+  credits?: SeedCredit[]
+  // The team's own emails: their test runs aren't counted as paying.
+  internal?: Set<string>
 }
+
+// Runs that went to the seeding agent, paid or free.
+const RAN = ["queued", "running", "done", "failed"]
+const isPaid = (request: SeedingRequest) =>
+  request.paidAt !== null && (request.priceUsd ?? 0) > 0
+const cents = (value: number) => Math.round(value * 100) / 100
 
 // Who the merchants are and what they did. A merchant's first day is their
 // first event, claim or key, so people who joined before events were logged
@@ -304,6 +317,40 @@ export function buildMerchantStats(input: MerchantInput, now = new Date()) {
   }
   const list = [...accounts.values()]
   const verified = input.claims.filter((claim) => claim.status === "verified")
+  const internal = input.internal ?? new Set<string>()
+
+  // A merchant is verified from their first verified API.
+  const verifiedSince = new Map<string, Date>()
+  for (const claim of verified) {
+    const at = claim.verifiedAt ?? claim.createdAt
+    const first = verifiedSince.get(claim.email)
+    if (!first || at < first) verifiedSince.set(claim.email, at)
+  }
+  // Tested: a test run finished for them, or an older free request was seeded.
+  const tested = new Set(
+    input.seeding
+      .filter((request) => ["done", "seeded"].includes(request.status))
+      .map((request) => request.email)
+  )
+  const paying = new Set(
+    input.seeding
+      .filter((request) => isPaid(request) && !internal.has(request.email))
+      .map((request) => request.email)
+  )
+  const runsOn = new Map<string, number>()
+  for (const request of input.seeding) {
+    if (!request.paidAt || !RAN.includes(request.status)) continue
+    const day = dayOf(request.paidAt)
+    runsOn.set(day, (runsOn.get(day) ?? 0) + 1)
+  }
+  const verificationsOn = new Map<string, number>()
+  for (const at of verifiedSince.values()) {
+    verificationsOn.set(dayOf(at), (verificationsOn.get(dayOf(at)) ?? 0) + 1)
+  }
+  const verifiedBy = (day: string) =>
+    [...verifiedSince.values()].filter((at) => dayOf(at) <= day).length
+  const invites = input.invites ?? []
+  const credits = input.credits ?? []
 
   return {
     totals: {
@@ -320,8 +367,49 @@ export function buildMerchantStats(input: MerchantInput, now = new Date()) {
         ["open", "queued", "running"].includes(request.status)
       )
         .length,
+      verified_merchants: verifiedSince.size,
+      verified_merchants_last_7_days: [...verifiedSince.values()].filter(
+        (at) => at.getTime() >= now.getTime() - 7 * DAY_MS
+      ).length,
+      tested_merchants: tested.size,
+      paying_merchants: paying.size,
+      test_runs: input.seeding.filter(
+        (request) => request.paidAt && RAN.includes(request.status)
+      ).length,
+      free_runs: input.seeding.filter(
+        (request) =>
+          request.paidAt &&
+          RAN.includes(request.status) &&
+          (request.priceUsd ?? 0) === 0
+      ).length,
+      invites_accepted: invites.length,
+      invites_rewarded: invites.filter((invite) => invite.status === "rewarded")
+        .length,
+      free_seeds_granted: credits
+        .filter((credit) => credit.endpoints > 0)
+        .reduce((sum, credit) => sum + credit.endpoints, 0),
+      free_seeds_used: -credits
+        .filter((credit) => credit.endpoints < 0)
+        .reduce((sum, credit) => sum + credit.endpoints, 0),
     },
-    daily: days.map((day) => ({ day, signups: signupsOn.get(day) ?? 0 })),
+    // Signed up, then each step after it, by merchant.
+    funnel: [
+      { step: "signed_up", merchants: list.length },
+      {
+        step: "claimed",
+        merchants: new Set(input.claims.map((claim) => claim.email)).size,
+      },
+      { step: "verified", merchants: verifiedSince.size },
+      { step: "tested", merchants: tested.size },
+      { step: "paid", merchants: paying.size },
+    ],
+    daily: days.map((day) => ({
+      day,
+      signups: signupsOn.get(day) ?? 0,
+      verifications: verificationsOn.get(day) ?? 0,
+      verified_total: verifiedBy(day),
+      runs: runsOn.get(day) ?? 0,
+    })),
     accounts: list
       .map((account) => ({
         email: account.email,
@@ -344,6 +432,83 @@ export function buildMerchantStats(input: MerchantInput, now = new Date()) {
       kind: event.kind,
       domain: event.domain,
       detail: event.detail,
+    })),
+  }
+}
+
+export interface RevenueInput {
+  seeding: SeedingRequest[]
+  calls: SeedingCall[]
+  internal?: Set<string>
+}
+
+// What merchants paid for test runs, and what running them cost. A payment
+// counts on the day it was confirmed. The team's own test payments are listed
+// but kept out of revenue; every run's costs count, free and test runs too.
+export function buildRevenue(input: RevenueInput, now = new Date()) {
+  const days = Array.from({ length: DAYS_SHOWN }, (_, i) =>
+    dayOf(new Date(now.getTime() - (DAYS_SHOWN - 1 - i) * DAY_MS))
+  )
+  const internal = input.internal ?? new Set<string>()
+  const spentOn = new Map<string, number>()
+  for (const call of input.calls) {
+    spentOn.set(call.requestId, (spentOn.get(call.requestId) ?? 0) + (call.priceUsd ?? 0))
+  }
+  const paid = input.seeding
+    .filter(isPaid)
+    .sort((a, b) => (b.paidAt as Date).getTime() - (a.paidAt as Date).getTime())
+  const external = paid.filter((request) => !internal.has(request.email))
+  const total = (rows: SeedingRequest[]) =>
+    cents(rows.reduce((sum, request) => sum + (request.priceUsd ?? 0), 0))
+  const since = (n: number) =>
+    external.filter(
+      (request) => (request.paidAt as Date).getTime() >= now.getTime() - n * DAY_MS
+    )
+  const byDay = new Map<string, number>()
+  for (const request of external) {
+    const day = dayOf(request.paidAt as Date)
+    byDay.set(day, (byDay.get(day) ?? 0) + (request.priceUsd ?? 0))
+  }
+  const ran = input.seeding.filter((request) => RAN.includes(request.status))
+  const callSpend = cents(ran.reduce((sum, request) => sum + (spentOn.get(request.id) ?? 0), 0))
+  const agentCost = cents(ran.reduce((sum, request) => sum + (request.costUsd ?? 0), 0))
+  const allTime = total(external)
+  let running = cents(
+    external
+      .filter((request) => dayOf(request.paidAt as Date) < days[0])
+      .reduce((sum, request) => sum + (request.priceUsd ?? 0), 0)
+  )
+  return {
+    totals: {
+      all_time_usd: allTime,
+      last_30_days_usd: total(since(30)),
+      last_7_days_usd: total(since(7)),
+      paid_runs: external.length,
+      paying_merchants: new Set(external.map((request) => request.email)).size,
+      average_run_usd: external.length ? cents(allTime / external.length) : 0,
+      internal_usd: total(paid.filter((request) => internal.has(request.email))),
+      call_spend_usd: callSpend,
+      agent_cost_usd: agentCost,
+      net_usd: cents(allTime - callSpend - agentCost),
+    },
+    daily: days.map((day) => {
+      const usd = cents(byDay.get(day) ?? 0)
+      running = cents(running + usd)
+      return { day, usd, total_usd: running }
+    }),
+    payments: paid.map((request) => ({
+      id: request.id,
+      domain: request.domain,
+      email: request.email,
+      amount_usd: request.priceUsd as number,
+      paid_at: (request.paidAt as Date).toISOString(),
+      transaction: request.paymentTransaction ?? null,
+      pay_to: request.payTo ?? null,
+      endpoints: request.endpoints.length,
+      status: request.status,
+      call_spend_usd: cents(spentOn.get(request.id) ?? 0),
+      agent_cost_usd: request.costUsd ?? null,
+      internal: internal.has(request.email),
     })),
   }
 }
@@ -483,9 +648,22 @@ export function adminRoutes(deps: {
     const emails = [
       ...new Set([...claims, ...events, ...seeding].map((row) => row.email)),
     ]
-    const keys = (
-      await Promise.all(emails.map((email) => deps.store.providerKeys(email)))
-    ).flat()
+    const [keys, invites, credits, calls] = await Promise.all([
+      Promise.all(emails.map((email) => deps.store.providerKeys(email))).then(
+        (rows) => rows.flat()
+      ),
+      Promise.all(emails.map((email) => deps.store.invitesFrom(email))).then(
+        (rows) => rows.flat()
+      ),
+      Promise.all(emails.map((email) => deps.store.seedCredits(email))).then(
+        (rows) => rows.flat()
+      ),
+      Promise.all(
+        seeding
+          .filter((request) => RAN.includes(request.status))
+          .map((request) => deps.store.seedingCalls(request.id))
+      ).then((rows) => rows.flat()),
+    ])
     const seedingResults = await deps.store.seedingResults(
       seeding.map((request) => request.id)
     )
@@ -512,7 +690,10 @@ export function adminRoutes(deps: {
         at
       ),
       merchants: {
-        ...buildMerchantStats({ claims, events, keys, seeding }, at),
+        ...buildMerchantStats(
+          { claims, events, keys, seeding, invites, credits, internal: admins },
+          at
+        ),
         claims: claims.map((claim) => ({
           domain: claim.domain,
           email: claim.email,
@@ -529,6 +710,7 @@ export function adminRoutes(deps: {
           error: request.error ?? null,
         })),
       },
+      revenue: buildRevenue({ seeding, calls, internal: admins }, at),
     })
   })
 
