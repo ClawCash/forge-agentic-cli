@@ -12,7 +12,7 @@ const json = (body, headers = {}) => ({
   body: JSON.stringify(body),
 })
 
-function setup({ store = memoryApiReviewStore(), adminEmails = [ADMIN] } = {}) {
+function setup({ store = memoryApiReviewStore(), adminEmails = [ADMIN], teamEmails } = {}) {
   const inbox = []
   const app = createApp(null, {
     v1: {
@@ -24,6 +24,7 @@ function setup({ store = memoryApiReviewStore(), adminEmails = [ADMIN] } = {}) {
       sendCode: async (email, code, purpose = "signup") =>
         inbox.push({ email, code, purpose }),
       adminEmails,
+      teamEmails,
     },
   })
   return { app, store, inbox }
@@ -321,4 +322,19 @@ test("merchant stats count verified, tested and paying merchants, the funnel and
   assert.equal(byDay.get(day(16)).verified_total, 0)
   assert.equal(byDay.get(day(0)).verified_total, 2)
   assert.equal(byDay.get(day(1)).runs, 2)
+})
+
+test("team emails keep their payments out of revenue but can't sign in", async () => {
+  const store = memoryApiReviewStore()
+  const { app, inbox } = setup({ store, teamEmails: ["Me@Team.example"] })
+  await store.insertSeedingRequest(run("t", "me@team.example", { priceUsd: 1.01, paidAt: new Date() }))
+  await store.insertSeedingRequest(run("m", "buyer@example.com", { priceUsd: 5.1, paidAt: new Date() }))
+  const before = inbox.length
+  await app.request("/v1/admin/start", json({ email: "me@team.example" }))
+  assert.equal(inbox.length, before)
+  const { token } = await signIn(app, inbox)
+  const stats = await (await app.request("/v1/admin/stats", bearer(token))).json()
+  assert.equal(stats.revenue.totals.all_time_usd, 5.1)
+  assert.equal(stats.revenue.totals.internal_usd, 1.01)
+  assert.deepEqual(stats.revenue.payments.map((p) => [p.email, p.internal]).sort(), [["buyer@example.com", false], ["me@team.example", true]])
 })

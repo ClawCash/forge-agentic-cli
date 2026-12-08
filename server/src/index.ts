@@ -171,6 +171,7 @@ if (isMain && process.env.FORWARD_TO) {
     daimoWebhookSecret: env.DAIMO_WEBHOOK_SECRET || null,
     sendCode: resendSender(env),
     adminEmails: parseAdminEmails(env.ADMIN_EMAILS),
+    teamEmails: parseAdminEmails(env.TEAM_EMAILS),
     notify: resendNotifier(env, parseAdminEmails(env.ADMIN_EMAILS)),
     sendEmail: resendMailer(env),
     google:

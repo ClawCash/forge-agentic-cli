@@ -518,10 +518,17 @@ export function adminRoutes(deps: {
   secret: string
   sendCode: SendCode | null
   adminEmails: string[]
+  // More of the team's own emails: counted as team, never let in.
+  teamEmails?: string[]
   now?: () => Date
 }) {
   const app = new Hono()
   const admins = new Set(parseAdminEmails(deps.adminEmails.join(",")))
+  // Whose test runs and payments are the team's own, not merchants'.
+  const team = new Set([
+    ...admins,
+    ...parseAdminEmails((deps.teamEmails ?? []).join(",")),
+  ])
   const now = deps.now ?? (() => new Date())
   const hit = rateLimiter()
   const Email = z.email().max(254).toLowerCase()
@@ -691,7 +698,7 @@ export function adminRoutes(deps: {
       ),
       merchants: {
         ...buildMerchantStats(
-          { claims, events, keys, seeding, invites, credits, internal: admins },
+          { claims, events, keys, seeding, invites, credits, internal: team },
           at
         ),
         claims: claims.map((claim) => ({
@@ -710,7 +717,7 @@ export function adminRoutes(deps: {
           error: request.error ?? null,
         })),
       },
-      revenue: buildRevenue({ seeding, calls, internal: admins }, at),
+      revenue: buildRevenue({ seeding, calls, internal: team }, at),
     })
   })
 

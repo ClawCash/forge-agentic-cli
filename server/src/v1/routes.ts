@@ -265,6 +265,9 @@ export interface V1Deps {
   sendCode: SendCode | null
   // Emails that can sign in to the admin dashboard.
   adminEmails?: string[]
+  // More of the team's own emails, whose test runs aren't revenue. They
+  // can't sign in to the dashboard.
+  teamEmails?: string[]
   // Emails the team about new seeding requests.
   notify?: Notify | null
   // Emails one merchant, such as a seeding confirmation.
@@ -547,6 +550,7 @@ export function v1Routes(given: V1Deps) {
       secret: deps.secret,
       sendCode: deps.sendCode,
       adminEmails: deps.adminEmails ?? [],
+      teamEmails: deps.teamEmails ?? [],
     })
   )
 
