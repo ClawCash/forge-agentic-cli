@@ -21,6 +21,7 @@ import {
   domainsInOutput,
   isSearchCommand,
   remember,
+  targetsInOutput,
   taskOf,
   walletOf,
   withRatings,
@@ -905,6 +906,100 @@ test("reads each CLI wallet's output, as text or JSON", () => {
     ["No results.", []],
   ]) {
     assert.deepEqual(domainsInOutput(output), domains, output.slice(0, 40))
+  }
+})
+
+test("reads Tempo Wallet's service list in every format, by where each API is paid", () => {
+  // Trimmed from real `tempo wallet services --search search` output.
+  const services = [
+    {
+      id: "aisa",
+      name: "AIsa MPP Data APIs",
+      url: "https://aisa.one",
+      service_url: "https://api.aisa.one",
+      description: "Web search, financial data and travel. See https://docs.aisa.one",
+      endpoint_count: 109,
+    },
+    {
+      id: "exa",
+      name: "Exa",
+      url: "https://api.exa.ai",
+      service_url: "https://api.exa.ai",
+      description: "Neural web search.",
+      endpoint_count: 2,
+    },
+  ]
+  const toon = [
+    "installing tempo-wallet v0.17.0",
+    "[2]:",
+    ...services.flatMap((s) => [
+      `  - id: ${s.id}`,
+      `    name: ${s.name}`,
+      `    url: "${s.url}"`,
+      `    service_url: "${s.service_url}"`,
+      `    description: "${s.description}"`,
+      "    categories[2]: data,search",
+      `    endpoint_count: ${s.endpoint_count}`,
+    ]),
+  ].join("\n")
+  const yaml = services
+    .flatMap((s) => [
+      `- id: ${s.id}`,
+      `  name: ${s.name}`,
+      `  url: ${s.url}`,
+      `  service_url: ${s.service_url}`,
+      `  description: ${s.description}`,
+      "  categories:",
+      "  - data",
+    ])
+    .join("\n")
+  const md = [
+    "| id | name | url | service_url | description |",
+    "| --- | --- | --- | --- | --- |",
+    ...services.map(
+      (s) => `| ${s.id} | ${s.name} | ${s.url} | ${s.service_url} | ${s.description} |`
+    ),
+  ].join("\n")
+  for (const output of [toon, yaml, md, JSON.stringify(services, null, 2)]) {
+    assert.deepEqual(
+      domainsInOutput(output),
+      ["api.aisa.one", "api.exa.ai"],
+      output.slice(0, 40)
+    )
+  }
+
+  // `tempo wallet services exa`: one service with its endpoints, read as
+  // those endpoints so each gets its own rating.
+  const one = [
+    "id: exa",
+    "name: Exa",
+    'url: "https://api.exa.ai"',
+    'service_url: "https://api.exa.ai"',
+    "docs:",
+    '  homepage: "https://docs.exa.ai/reference/mpp-guide"',
+    "endpoints[2]:",
+    "  - method: POST",
+    "    path: /search",
+    "    payment:",
+    "      intent: charge",
+    "  - method: POST",
+    "    path: /contents",
+  ].join("\n")
+  const oneJson = JSON.stringify({
+    id: "exa",
+    url: "https://api.exa.ai",
+    service_url: "https://api.exa.ai",
+    docs: { homepage: "https://docs.exa.ai/reference/mpp-guide" },
+    endpoints: [
+      { method: "POST", path: "/search", payment: { intent: "charge" } },
+      { method: "POST", path: "/contents" },
+    ],
+  })
+  for (const output of [one, oneJson]) {
+    assert.deepEqual(targetsInOutput(output), [
+      "https://api.exa.ai/search",
+      "https://api.exa.ai/contents",
+    ])
   }
 })
 

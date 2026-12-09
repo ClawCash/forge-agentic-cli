@@ -37,7 +37,7 @@ import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-const VERSION = "0.4.0"
+const VERSION = "0.4.1"
 const RATINGS_URL =
   process.env.AGENT_REVIEWS_RATINGS_URL ?? "https://402reviews.xyz/ratings.json"
 const RATINGS_FILE =
@@ -284,35 +284,101 @@ function readText(value) {
   return unique(texts.flatMap(addressesInText))
 }
 
-// The fields wallet CLIs use for an API's address in their JSON output.
-const listedByCli = (node) => [
-  ...listed(node),
-  node.service !== undefined ||
-  node.paidEndpoints !== undefined ||
-  (node.id !== undefined && node.name !== undefined)
-    ? node.url
-    : undefined,
-]
+// The fields wallet CLIs use for an API's address in their JSON output. An
+// API's service_url is where it's paid, so it wins over its homepage url, and
+// a service listed with its endpoints (Tempo Wallet's `services <id>`) is read
+// as those endpoints.
+const listedByCli = (node) => {
+  const service = node.service_url ?? node.serviceUrl
+  const paths =
+    typeof service === "string" && Array.isArray(node.endpoints)
+      ? node.endpoints.flatMap((endpoint) =>
+          typeof endpoint?.path === "string"
+            ? [endpointUrl(service, endpoint.path)]
+            : []
+        )
+      : []
+  if (paths.length > 0) return paths
+  return [
+    ...listed(node),
+    service === undefined &&
+    (node.service !== undefined ||
+      node.paidEndpoints !== undefined ||
+      (node.id !== undefined && node.name !== undefined))
+      ? node.url
+      : undefined,
+  ]
+}
 
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g
 const LABELLED = new RegExp(
-  String.raw`\b(?:url|endpoint|resource|service[ _]?url|origin)\b\s*[:=]\s*(${ADDRESS})`,
+  String.raw`\b(url|endpoint|resource|service[ _]?url|origin)\b["']?\s*[:=]\s*["']?(${ADDRESS})`,
   "i"
 )
 const LEADING = new RegExp(String.raw`^(?:[-*>]|\d+[.)])?\s*(${ADDRESS})`)
 const TRAILING = new RegExp(String.raw`\s(${ADDRESS})$`)
+// A new entry in a YAML or TOON list, and an endpoint's path under its API.
+const ITEM = /^-\s+["']?[\w-]+["']?\s*:/
+const PATH = /^(?:-\s+)?path\s*:\s*["']?(\/[^\s"']*)/i
+// Any other `key: value` line, such as a description that ends in a link.
+const KEYED = /^(?:-\s+)?["']?[\w-]+["']?\s*:\s/
+const isService = (label) => /^service/i.test(label)
+const CELL_ADDRESS = new RegExp(`^${ADDRESS}$`)
 
 // In text output an address counts when it is labelled, starts a line or
-// ends a table row. Addresses inside descriptions don't.
+// ends a table row. Addresses inside descriptions don't. In YAML or TOON
+// lists, as Tempo Wallet prints, an entry's service_url wins over its url,
+// and paths listed under a service_url are read as its endpoints.
 function addressesInLines(text) {
-  return text.split(/\r?\n/).flatMap((raw) => {
+  const found = []
+  const withPaths = new Set()
+  let entry = { services: [], others: [] }
+  let service = null
+  let header = null
+  const flush = () => {
+    found.push(...(entry.services.length > 0 ? entry.services : entry.others))
+    entry = { services: [], others: [] }
+  }
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim()
-    const found =
-      LABELLED.exec(line)?.[1] ??
-      LEADING.exec(line)?.[1] ??
-      TRAILING.exec(line)?.[1]
-    return found ? [found] : []
-  })
+    // Markdown tables: the service_url column when there is one.
+    if (line.startsWith("|")) {
+      const cells = line.split("|").slice(1, -1).map((cell) => cell.trim())
+      if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue
+      if (!cells.some((cell) => CELL_ADDRESS.test(cell))) {
+        header = cells.map((cell) => cell.toLowerCase())
+        continue
+      }
+      const column = header?.findIndex((name) => isService(name)) ?? -1
+      const address =
+        (column >= 0 && CELL_ADDRESS.test(cells[column] ?? "")
+          ? cells[column]
+          : null) ?? cells.find((cell) => CELL_ADDRESS.test(cell))
+      if (address) found.push(address)
+      continue
+    }
+    header = null
+    const path = PATH.exec(line)?.[1]
+    if (path && service) {
+      found.push(endpointUrl(service, path))
+      withPaths.add(service)
+      continue
+    }
+    if (ITEM.test(line)) flush()
+    const labelled = LABELLED.exec(line)
+    if (labelled) {
+      if (isService(labelled[1])) {
+        service = labelled[2]
+        entry.services.push(labelled[2])
+      } else entry.others.push(labelled[2])
+      continue
+    }
+    if (KEYED.test(line)) continue
+    const address = LEADING.exec(line)?.[1] ?? TRAILING.exec(line)?.[1]
+    if (address) found.push(address)
+  }
+  flush()
+  return found.filter((address) => !withPaths.has(address))
 }
 
 // JSON output, even after install messages, or one document per line.
