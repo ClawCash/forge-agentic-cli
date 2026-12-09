@@ -5,6 +5,7 @@ import { ApiLogo } from "@/components/api-card"
 import { ApiDetails, ApiHeading } from "@/components/api-details"
 import { CopyPrompt } from "@/components/copy-prompt"
 import { SiteShell } from "@/components/site-shell"
+import { TrustPanel } from "@/components/trust"
 import { Section, Stars } from "@/components/ui"
 import { apiQuestions, primaryCategory } from "@/lib/api-questions"
 import { type Category, categoryUrl, nameOf } from "@/lib/categories"
@@ -277,6 +278,7 @@ export default async function ServicePage({ params }: Props) {
               {!service.owner && <ClaimButton domain={summary.domain} />}
             </div>
             {service.owner && <Owner owner={service.owner} />}
+            {service.trust && <TrustPanel trust={service.trust} />}
             <div className="mt-5">
               <ApiDetails entry={summary} reviews={reviews} />
             </div>

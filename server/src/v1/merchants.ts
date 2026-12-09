@@ -17,6 +17,8 @@ import {
   type SendEmail,
 } from "./accounts.ts"
 import { ChainUnavailableError, type FindPayments, priceUsd } from "./chains.ts"
+import { domainHealth } from "./health.ts"
+import { trustFor } from "./trust.ts"
 import {
   applySeeds,
   INVITE_CODE,
@@ -281,16 +283,20 @@ export function merchantRoutes(deps: {
 
   async function claimView(claim: MerchantClaim) {
     const verified = claim.status === "verified"
-    const [profile, requests, failures] = verified
+    const [profile, requests, failures, domainReviews, healthRows] = verified
       ? await Promise.all([
           deps.store.merchantProfiles([claim.domain]),
           deps.store.seedingRequests({ domain: claim.domain }),
           deps.store.listPaymentFailures([claim.domain]),
+          deps.store.listByDomains([claim.domain]),
+          deps.store.listHealthByDomains([claim.domain]),
         ])
       : [
           new Map<string, MerchantProfile>(),
           [] as SeedingRequest[],
           [] as Awaited<ReturnType<ApiReviewStore["listPaymentFailures"]>>,
+          [],
+          [],
         ]
     const results = await deps.store.seedingResults(requests.map((r) => r.id))
     // The reviews each run published, for its report.
@@ -320,6 +326,12 @@ export function merchantRoutes(deps: {
           error: failure.error,
           created_at: failure.createdAt.toISOString(),
         })),
+        // The API's trust tier and what's left to reach the next one.
+        trust: trustFor({
+          reviews: domainReviews,
+          verified: true,
+          health: domainHealth(healthRows)?.status,
+        }),
       }),
     }
   }

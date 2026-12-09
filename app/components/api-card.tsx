@@ -1,4 +1,5 @@
 import { BadgeCheck } from "lucide-react"
+import { TierChip } from "@/components/trust-chip"
 import { Stars } from "@/components/ui"
 import type { ApiSummary, LeaderboardEntry } from "@/lib/leaderboard"
 
@@ -89,6 +90,7 @@ export function ApiCard({
               {name}
             </span>
             {entry.verified && <VerifiedBadge className="size-[15px]" />}
+            {entry.trust_tier && <TierChip tier={entry.trust_tier} />}
           </span>
           <span className="flex items-center gap-1.5 font-mono text-[11px] leading-4 text-muted">
             <span className="truncate">{entry.domain}</span>

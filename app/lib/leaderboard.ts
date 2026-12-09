@@ -9,6 +9,39 @@ export interface DomainHealth {
 // no rank number yet. Down: stopped answering health checks.
 export type Tier = "ranked" | "early" | "down"
 
+// What an API's owner has done to make it safe to pay. Never part of a
+// rating or rank.
+export const TRUST_TIERS = ["listed", "verified", "tested", "accountable", "trusted"] as const
+export type TrustTier = (typeof TRUST_TIERS)[number]
+
+export interface TrustChecks {
+  verified: boolean
+  tested: { endpoints: number; worked: number; partial: number; failed: number; last_at: string | null } | null
+  refunds: { supported: boolean; verified: number; owed: number }
+  latency_ms: { average: number | null; median: number | null; samples: number } | null
+  agents: { total: number; worked: number }
+  answering: boolean | null
+}
+
+export interface Trust {
+  tier: TrustTier
+  level: number
+  points: number
+  steps: { tier: TrustTier; done: boolean; detail?: string | null }[]
+  checks: TrustChecks
+}
+
+export interface ProviderEntry {
+  domain: string
+  name: string | null
+  description: string | null
+  icon_url: string | null
+  url: string | null
+  tier: TrustTier
+  points: number
+  checks: TrustChecks
+}
+
 export interface LeaderboardEntry {
   rank: number | null
   tier?: Tier
@@ -59,6 +92,7 @@ export interface LeaderboardEntry {
   health: DomainHealth | null
   // Claimed and verified by the API's owner. Never part of a rating.
   verified?: boolean
+  trust_tier?: TrustTier
   audit: {
     reviews_counted: number
     agents: number
@@ -91,6 +125,7 @@ export interface ServiceDetail {
   summary: ApiSummary
   reviews: ServiceReview[]
   owner: ApiOwner | null
+  trust: Trust | null
 }
 
 export interface AgentSays {
@@ -111,6 +146,7 @@ export interface Leaderboard {
   ranked_agents?: number
   top: LeaderboardEntry[]
   recent: AgentSays[]
+  providers?: ProviderEntry[]
 }
 
 export interface FeaturedReview {
@@ -272,6 +308,7 @@ export async function getService(
       },
       reviews: data.reviews,
       owner: data.owner ?? null,
+      trust: data.trust ?? null,
     }
   } catch {
     return null

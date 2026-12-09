@@ -5,6 +5,7 @@ import { CopyPrompt } from "@/components/copy-prompt"
 import { LeaderboardSearch } from "@/components/leaderboard-search"
 import { Reveal } from "@/components/reveal"
 import { SiteShell } from "@/components/site-shell"
+import { ProviderList } from "@/components/trust"
 import { Section, Stars } from "@/components/ui"
 import { categoryByTask, categoryUrl } from "@/lib/categories"
 import { getLeaderboard, isTask, TASK_FILTERS } from "@/lib/leaderboard"
@@ -133,6 +134,7 @@ export default async function LeaderboardPage({ searchParams }: Props) {
               empty={<Empty />}
             />
           )}
+          {board && !task && <ProviderList providers={board.providers ?? []} />}
         </Section>
       </main>
     </SiteShell>

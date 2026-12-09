@@ -43,6 +43,7 @@ import {
   type ResolveTxt,
 } from "./merchants.ts"
 import { domainHealth, healthView } from "./health.ts"
+import { TIERS, trustFor, trustSummary } from "./trust.ts"
 import { clientIp, rateLimiter } from "./limits.ts"
 import type { ReadProfile } from "./profiles.ts"
 import { providerRoutes } from "./provider.ts"
@@ -635,12 +636,26 @@ export function v1Routes(given: V1Deps) {
   ) {
     const targets = urls.map((url) => ({ input: url, ...locate(url) }))
     const domains = [...new Set(targets.map((t) => t.domain))]
-    const [rows, failures] = await Promise.all([
+    const [rows, failures, verified, domainChecks] = await Promise.all([
       deps.store.listByDomains(domains),
       deps.store.listPaymentFailures(domains),
+      verifiedDomains(),
+      deps.store.listHealthByDomains(domains),
     ])
     const priorOf = await priorsFor(filters.task)
     const health = await deps.store.getHealth(targets.map((t) => t.url))
+    const trustOf = new Map(
+      domains.map((domain) => [
+        domain,
+        trustSummary(
+          trustFor({
+            reviews: rows.filter((row) => row.domain === domain),
+            verified: verified.has(domain),
+            health: domainHealth(domainChecks.filter((row) => row.domain === domain))?.status,
+          })
+        ),
+      ])
+    )
     return targets.map(({ input, domain, path, url }) => {
       const reviews = rows.filter((row) => row.domain === domain)
       const rating = rate(
@@ -654,6 +669,9 @@ export function v1Routes(given: V1Deps) {
         ...rating,
         payment_failures: path ? failureSummary(failures, domain, path) : null,
         health: healthView(health.get(url)),
+        // What the owner has done to make it safe to pay: verified,
+        // tested, refunds. It never changes the rating.
+        trust: trustOf.get(domain) ?? null,
         more: moreLink(domain, filters.task, path),
       }
     })
@@ -1150,6 +1168,11 @@ export function v1Routes(given: V1Deps) {
           }
         : null,
       health: domainHealth(healthRows),
+      trust: trustFor({
+        reviews: rows,
+        verified: Boolean(owner),
+        health: domainHealth(healthRows)?.status,
+      }),
       rating: rate(rows, { domain, path: "", task }, prior),
       endpoints: paths.map((p) => ({
         endpoint: p || "/",
@@ -1791,9 +1814,30 @@ export function v1Routes(given: V1Deps) {
           health: status,
         }
       })
-    const topDomains = top.map((entry) => entry.domain)
-    const profiles = await profilesFor(topDomains)
     const verified = await verifiedDomains()
+    // Providers: verified APIs by trust tier, then points. Whatever task is
+    // asked about, every review of the API counts here.
+    const providerRows = await deps.store.listByDomains([...verified])
+    const providerHealth = await deps.store.listHealthByDomains([...verified])
+    const providers = [...verified]
+      .map((domain) => ({
+        domain,
+        trust: trustFor({
+          reviews: providerRows.filter((row) => row.domain === domain),
+          verified: true,
+          health: domainHealth(providerHealth.filter((row) => row.domain === domain))?.status,
+        }),
+      }))
+      .sort(
+        (a, b) =>
+          b.trust.level - a.trust.level ||
+          b.trust.points - a.trust.points ||
+          a.domain.localeCompare(b.domain)
+      )
+      .slice(0, 50)
+    const tierOf = new Map(providers.map((entry) => [entry.domain, entry.trust]))
+    const topDomains = top.map((entry) => entry.domain)
+    const profiles = await profilesFor([...new Set([...topDomains, ...providers.map((entry) => entry.domain)])])
     return c.json({
       updated_at: new Date().toISOString(),
       task: task ?? null,
@@ -1806,8 +1850,19 @@ export function v1Routes(given: V1Deps) {
           ...entry,
           ...profileView(entry.domain, profiles.get(entry.domain)),
           verified: verified.has(entry.domain),
+          trust_tier: tierOf.get(entry.domain)?.tier ?? "listed",
         }
       }),
+      // Verified APIs by what their owners did to make them safe to pay.
+      // Separate from the ranking above, which only agents' reviews decide.
+      providers: providers.map(({ domain, trust }) => ({
+        domain,
+        ...profileView(domain, profiles.get(domain)),
+        tier: trust.tier,
+        points: trust.points,
+        checks: trust.checks,
+      })),
+      trust_tiers: TIERS,
       recent: rows
         .filter((row) => row.noteStatus === "clean" && row.note)
         .slice(0, 12)

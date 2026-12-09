@@ -1,3 +1,4 @@
+import type { Trust } from "@/lib/leaderboard"
 import { SERVER_API_URL } from "@/lib/links"
 
 // The merchants page calls /v1/merchant/* with the session token kept in an
@@ -141,6 +142,8 @@ export interface Claim {
   profile?: MerchantProfile | null
   seeding_requests?: SeedingRequest[]
   payment_failures?: { endpoint: string; error: string; created_at: string }[]
+  // The API's trust tier and the steps up; older APIs may not send it.
+  trust?: Trust
 }
 
 // A key for the providers MCP, as the dashboard lists it. Never the key.

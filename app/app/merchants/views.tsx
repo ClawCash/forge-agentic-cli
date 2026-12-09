@@ -34,6 +34,7 @@ import { verifyPrompt } from "@/lib/merchant-prompt"
 import { act } from "./act"
 import { Checkout, type Confirm } from "./checkout"
 import { Tour, type TourStep } from "./tour"
+import { TrustCard } from "./trust-card"
 import styles from "./views.module.css"
 
 
@@ -1007,6 +1008,7 @@ export function OverviewView({
       <Grid columns="2-1" align="start">
         <Reviews reviews={reviews} domain={claim.domain} />
         <div className={styles.column}>
+          {claim.trust && <TrustCard domain={claim.domain} trust={claim.trust} />}
           <Pointers pointers={pointers} />
           <Seeding claim={claim} requests={requests} maxPrice={maxPrice} freeSeeds={freeSeeds} />
         </div>
