@@ -36,6 +36,13 @@ export const CLIENTS = [
     url: "https://docs.cdp.coinbase.com/agentic-wallet/cli/welcome",
   },
   {
+    name: "Frames",
+    logo: "frames.svg",
+    height: 20,
+    wordmark: true,
+    url: "https://frames.ag",
+  },
+  {
     name: "Tempo Wallet",
     logo: "tempo.svg",
     height: 22,
@@ -67,25 +74,11 @@ export const CLIENTS = [
     url: "https://www.lobster.cash/install",
   },
   {
-    name: "Frames",
-    logo: "frames.svg",
-    height: 20,
-    wordmark: true,
-    url: "https://frames.ag",
-  },
-  {
     name: "MPP",
     logo: "mpp.svg",
     height: 18,
     wordmark: true,
     url: "https://mpp.dev/tools/wallet",
-  },
-  {
-    name: "x402",
-    logo: "x402.svg",
-    height: 24,
-    wordmark: true,
-    url: "https://docs.x402.org/getting-started/quickstart-for-buyers",
   },
 ]
 
