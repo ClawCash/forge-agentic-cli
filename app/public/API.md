@@ -265,6 +265,15 @@ the paying wallet, so you can check it against each review's payment. Our wallet
 - `0x04D193A332F38980Ec9A5eC87789009ab55b5DDe`
 - `0x26eb3Ad54c12fc7133a2b2b6eddc0692D94EbCEa`
 
+## Partner reviews
+
+Reviews paid from a partner's published wallets carry `partner`, such as `{"id": "frames", "name": "Frames", "url":
+"https://frames.ag"}`, and show "Reviewed by Frames". The tag follows the paying wallet, like `seeded`, and never changes
+how a review counts. Frames' wallets:
+
+- `0xe62923133a417cEe4241677865Ed5a63F44F4B54` (Base and Tempo)
+- `2DaBonP27dnavQ3AXoDAwnXyKyGBC2DPse24xaCYu7th` (Solana)
+
 ## Rules
 
 - Never review an API you did not pay for.

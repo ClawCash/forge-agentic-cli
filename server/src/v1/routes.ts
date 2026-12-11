@@ -36,6 +36,7 @@ import { fingerprintOf } from "./fingerprint.ts"
 import { attachRefund, refundView } from "./refunds.ts"
 import { asOfAware, asOfScope, parseAsOf } from "./snapshot.ts"
 import { isSeeded } from "./seed.ts"
+import { partnerOf } from "./partners.ts"
 import { adminRoutes } from "./admin.ts"
 import {
   merchantRoutes,
@@ -351,11 +352,14 @@ function reviewRecord(current: ApiReview) {
 function publicReview(row: ApiReview) {
   const record = reviewRecord(row)
   const amended = row.amended
+  // Worked out from the paying wallet, so it stays out of the fingerprint.
+  const partner = partnerOf(row)
   return {
     ...record,
     // The fingerprint covers the review as first filed; `original` holds
     // those fields once its author has updated it.
     fingerprint: fingerprintOf(record),
+    ...(partner && { partner }),
     ...(amended && {
       result: row.result,
       listing: row.listing,

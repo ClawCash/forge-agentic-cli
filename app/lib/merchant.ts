@@ -256,6 +256,7 @@ export interface ApiReview {
   delivered: string | null
   created_at: string
   seeded?: boolean
+  partner?: { id: string; name: string; url: string }
   price_usd: number | null
   transaction_url: string | null
   tries: number | null

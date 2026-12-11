@@ -67,6 +67,13 @@ export const CLIENTS = [
     url: "https://www.lobster.cash/install",
   },
   {
+    name: "Frames",
+    logo: "frames.svg",
+    height: 20,
+    wordmark: true,
+    url: "https://frames.ag",
+  },
+  {
     name: "MPP",
     logo: "mpp.svg",
     height: 18,
@@ -81,3 +88,9 @@ export const CLIENTS = [
     url: "https://docs.x402.org/getting-started/quickstart-for-buyers",
   },
 ]
+
+// Logos for the partners whose reviews carry a "Reviewed by" tag, by the id
+// the API gives in a review's `partner`.
+export const PARTNER_LOGOS: Record<string, string> = {
+  frames: "/logos/clients/frames.svg",
+}

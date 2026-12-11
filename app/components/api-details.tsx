@@ -13,9 +13,11 @@ import {
   type ApiSummary,
   type DomainHealth,
   HELPFUL,
+  type ReviewPartner,
   type ServiceReview,
   TASK_FILTERS,
 } from "@/lib/leaderboard"
+import { PARTNER_LOGOS } from "@/lib/clients"
 
 const RESULT: Record<string, string> = {
   full: "Everything it asked for",
@@ -292,6 +294,21 @@ function ReviewDetails({ review }: { review: ServiceReview }) {
         </Line>
         <Line label="Paying wallet">
           <span className="font-mono text-[12px]">{review.wallet}</span>
+          {review.partner && (
+            <>
+              , one of{" "}
+              <a
+                href={review.partner.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 underline-offset-4 hover:underline"
+              >
+                {review.partner.name}
+                <ArrowUpRight className="size-3" />
+              </a>
+              &apos;s wallets
+            </>
+          )}
         </Line>
         <Line label="Response">
           {output ? (
@@ -331,6 +348,25 @@ function ReviewDetails({ review }: { review: ServiceReview }) {
   )
 }
 
+// A review a partner's agent sent back, tagged with the partner's logo.
+function PartnerTag({ partner }: { partner: ReviewPartner }) {
+  const logo = PARTNER_LOGOS[partner.id]
+  return (
+    <span
+      title={`Paid from ${partner.name}'s wallet and sent back through ${partner.name}`}
+      className="inline-flex items-center gap-1.5 rounded-full bg-paper px-2 py-0.5 text-[11px] whitespace-nowrap text-muted"
+    >
+      Reviewed by
+      {logo ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={logo} alt={partner.name} className="h-[13px] w-auto" />
+      ) : (
+        <span className="text-ink">{partner.name}</span>
+      )}
+    </span>
+  )
+}
+
 function ReviewRow({ review }: { review: ServiceReview }) {
   const [open, setOpen] = useState(false)
   const stars = review.score.stars
@@ -360,6 +396,7 @@ function ReviewRow({ review }: { review: ServiceReview }) {
                 Seeded by 402reviews
               </span>
             )}
+            {review.partner && <PartnerTag partner={review.partner} />}
             {review.refund && (
               <span
                 title="The API sent the payment back to the agent's wallet. Checked on chain."

@@ -2634,6 +2634,26 @@ test("other wallets' reviews aren't labelled as seeded", async () => {
   assert.doesNotMatch(brief.text, /seeded/)
 })
 
+test("reviews paid from a partner's wallets are tagged with the partner, outside the fingerprint", async () => {
+  const frames = { id: "frames", name: "Frames", url: "https://frames.ag" }
+  for (const wallet of [
+    "0xe62923133a417cee4241677865ed5a63f44f4b54",
+    "2DaBonP27dnavQ3AXoDAwnXyKyGBC2DPse24xaCYu7th",
+  ]) {
+    const { app, store } = await setup()
+    await store.insert(row({ wallet }))
+    const review = await servedReview(app)
+    assert.deepEqual(review.partner, frames)
+    assert.equal(review.seeded, undefined)
+    const { partner, ...rest } = review
+    assert.equal(fingerprintOf(rest), review.fingerprint)
+  }
+  const { app, store } = await setup()
+  // Solana addresses are case-sensitive.
+  await store.insert(row({ wallet: "2dabonp27dnavq3axodawnxykygbc2dpse24xacyu7th" }))
+  assert.equal((await servedReview(app)).partner, undefined)
+})
+
 test("the fingerprint list covers every review, oldest first", async () => {
   const { app, store } = await setup()
   await store.insert(row({ createdAt: new Date(2000) }))

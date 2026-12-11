@@ -149,10 +149,19 @@ export interface Leaderboard {
   providers?: ProviderEntry[]
 }
 
+// A wallet or tool that sent the review back to 402reviews, worked out from
+// the wallet that paid.
+export interface ReviewPartner {
+  id: string
+  name: string
+  url: string
+}
+
 export interface FeaturedReview {
   entry: LeaderboardEntry
   review: {
     seeded?: boolean
+    partner?: ReviewPartner
     endpoint: string
     satisfaction: string
     note: string
@@ -181,6 +190,7 @@ export interface ServiceReview {
   task_description: string | null
   id: string
   seeded?: boolean
+  partner?: ReviewPartner
   fingerprint: string
   proof_method: string
   advertised_fields: string[] | null

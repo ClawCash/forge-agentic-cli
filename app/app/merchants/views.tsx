@@ -480,6 +480,7 @@ function ReviewRow({ review, reduce, domain }: { review: ApiReview; reduce: bool
       )}
       <div className={styles.reviewMeta}>
         {review.seeded && <span>Seeded by 402reviews</span>}
+        {review.partner && <span>Reviewed by {review.partner.name}</span>}
         {review.price_usd != null && <span>Paid ${review.price_usd}</span>}
         {review.transaction_url && (
           <a href={review.transaction_url} target="_blank" rel="noreferrer">
