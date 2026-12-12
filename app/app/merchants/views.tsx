@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ExternalLink,
   Info,
+  Sprout,
   TriangleAlert,
 } from "lucide-react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
@@ -1200,8 +1201,12 @@ function RunReport({ request, publicUrl }: { request: SeedingRequest; publicUrl:
         {request.agent && (
           <div>
             <dt>Agent</dt>
-            <dd>
-              {request.agent.harness}, {modelName(request.agent.model)}
+            <dd className={styles.agent}>
+              {request.agent.model.startsWith("claude-") && (
+                <img src="/logos/claude.svg" alt="" width={16} height={16} />
+              )}
+              <span>{modelName(request.agent.model)}</span>
+              <span className={styles.agentHarness}>{request.agent.harness}</span>
             </dd>
           </div>
         )}
@@ -1582,7 +1587,12 @@ export function SeedingView({
                     <span className={styles.endpointPrice}>
                       {endpoint.price_usd === null ? "?" : money(endpoint.price_usd)}
                       {endpoint.problem && <small>{endpoint.problem}</small>}
-                      {!endpoint.problem && (locked ? freeInRun : covered).has(endpoint.url) && <small>Free seed</small>}
+                      {!endpoint.problem && (locked ? freeInRun : covered).has(endpoint.url) && (
+                        <small className={styles.freeSeed}>
+                          <Sprout size={11} strokeWidth={2} aria-hidden="true" />
+                          Free seed
+                        </small>
+                      )}
                     </span>
                   </li>
                 )
@@ -1637,7 +1647,7 @@ export function SeedingView({
                 ? "Connect a wallet and pay in USDC on Base, or give your agent the x402 link. The run starts by itself once it's paid."
                 : legacy
                   ? "This request is from before paid seeding, so it's on us. You can change the endpoints until we run it."
-                  : `Test your API before real agents do. Our agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back against your listing, and publishes what it finds, labelled "seeded by 402reviews". ${freeRun ? "Your free endpoint seeds cover all of it." : "It runs on its own once you've paid."}`
+                  : `Test your API before real agents do. Our agent pays for up to ${callsEach} real calls to each endpoint you pick, checks what comes back against your listing, and publishes what it finds, labelled "seeded by 402reviews".${freeRun ? "" : " It runs on its own once you've paid."}`
           }
           actions={status ? <Badge tone={status.tone} size="sm">{status.label}</Badge> : undefined}
         >
@@ -1664,22 +1674,12 @@ export function SeedingView({
                 </dd>
               </div>
             </dl>
-            {!locked && !legacy && runFee !== null && (
+            {/* Seeds left show top right and on each endpoint row, so this only sums what's paid. */}
+            {!locked && !legacy && runFee !== null && (paying.length > 0 || (chosen.length === 0 && seedsLeft === 0)) && (
               <p className={styles.scanNote}>
-                {chosen.length > 0
-                  ? [
-                      covered.size > 0
-                        ? `${seedWord(covered.size)} applied: we cover the run fee and calls for ${covered.size === 1 ? "that endpoint" : "those endpoints"}.`
-                        : null,
-                      paying.length > 0
-                        ? `${money(runFee)} × ${paying.length} ${paying.length === 1 ? "endpoint" : "endpoints"}, plus ${money(callCost)}${unpriced ? "+" : ""} for up to ${callsEach} calls each.`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")
-                  : seedsLeft > 0
-                    ? `You have ${seedWord(seedsLeft)}. Each covers an endpoint's run fee and every call.`
-                    : `A fixed ${money(runFee)} per endpoint, plus up to ${callsEach} calls at its own price.`}
+                {paying.length > 0
+                  ? `${money(runFee)} × ${paying.length} ${paying.length === 1 ? "endpoint" : "endpoints"}, plus ${money(callCost)}${unpriced ? "+" : ""} for up to ${callsEach} calls each.`
+                  : `A fixed ${money(runFee)} per endpoint, plus up to ${callsEach} calls at its own price.`}
               </p>
             )}
             {active?.status === "awaiting_payment" && active.payment && (

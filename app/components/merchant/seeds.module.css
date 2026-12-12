@@ -1,0 +1,70 @@
+.chip {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 10px 0 8px;
+  color: var(--foreground);
+  font-size: calc(var(--text-sm) - 1px);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.chip svg { color: var(--success); }
+.chip strong { font-weight: 500; font-variant-numeric: tabular-nums; }
+.chipWord { color: var(--text-secondary); }
+.chip[data-empty] svg { color: var(--text-muted); }
+
+@media (hover: hover) {
+  .chip:hover { background: var(--surface-muted); }
+  .bar:hover .arrow { transform: translateX(2px); }
+}
+
+.bar {
+  display: flex;
+  min-height: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 4px 16px;
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: calc(var(--text-sm) - 1px);
+  text-align: center;
+  text-decoration: none;
+}
+
+.bar > svg:first-child { flex: none; color: var(--text-secondary); }
+
+.gain {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: var(--background);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.gain svg { color: var(--success); }
+
+.arrow {
+  flex: none;
+  color: var(--text-secondary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+@media (max-width: 479px) {
+  .chipWord { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrow { transition: none; }
+}

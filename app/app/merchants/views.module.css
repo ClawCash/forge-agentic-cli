@@ -841,6 +841,24 @@
   text-underline-offset: 2px;
 }
 
+.agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.agent img { flex: none; }
+.agentHarness { color: var(--text-secondary); }
+
+.freeSeed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.freeSeed svg { color: var(--success); }
+
 .reportFacts code {
   font-size: var(--text-xs);
 }

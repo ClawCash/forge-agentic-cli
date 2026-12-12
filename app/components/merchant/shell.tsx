@@ -462,6 +462,8 @@ export function MerchantShell({
   product = "For API providers",
   home = "Your APIs",
   logoutAction = "/merchants/logout",
+  banner,
+  actions,
 }: {
   email: string
   sections: NavSection[]
@@ -473,6 +475,9 @@ export function MerchantShell({
   product?: string
   home?: string
   logoutAction?: string
+  // A thin bar over the top bar, and items at its right end.
+  banner?: ReactNode
+  actions?: ReactNode
 }) {
   const baseId = useId()
   const prefersReduced = !!useReducedMotion()
@@ -644,6 +649,7 @@ export function MerchantShell({
           </AnimatePresence>
 
           <div className={styles.main}>
+            {banner}
             <header className={styles.topbar}>
               <Tooltip
                 side="bottom"
@@ -693,6 +699,7 @@ export function MerchantShell({
                 </ol>
               </nav>
               <div className={styles.topbarEnd}>
+                {actions}
                 <ThemeSwitch
                   theme={theme}
                   onThemeChange={(next) => setTheme(next)}

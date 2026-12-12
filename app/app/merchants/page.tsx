@@ -18,6 +18,7 @@ import {
   merchantApi,
 } from "@/lib/merchant"
 import { pointersFor } from "@/lib/merchant-pointers"
+import { InviteBar, SeedsChip } from "@/components/merchant/seeds"
 import { backdropReviews } from "./review-backdrop"
 import { SignIn } from "./sign-in"
 import { SignInShowcase } from "./sign-in-showcase"
@@ -202,9 +203,13 @@ export default async function MerchantsPage({
     )
   }
 
+  // Seeds left sit top right; the bar asks for invites everywhere but the invite page.
+  const inviteHref = `?view=${INVITE}`
   return (
     <MerchantShell
       email={me.email}
+      banner={me.invite && !wantsInvite ? <InviteBar href={inviteHref} seeds={me.invite.seeds_each} /> : undefined}
+      actions={me.invite ? <SeedsChip count={me.free_seeds ?? 0} href={inviteHref} /> : undefined}
       sections={sections}
       footer={footer}
       active={wantsInvite ? INVITE : wantsConnect ? CONNECT : (current?.domain ?? ADD)}
