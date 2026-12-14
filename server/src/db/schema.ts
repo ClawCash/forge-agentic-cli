@@ -563,3 +563,36 @@ export const serviceProfiles = pgTable("service_profiles", {
   siteUrl: text("site_url"),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
 })
+
+// One agent pick in a weekly head to head: given a task and every API
+// reviewed for its category, which one an agent would pay for first, its
+// second choice, and why it passed over each of the others. Nothing is paid.
+export const headToHeads = pgTable(
+  "head_to_heads",
+  {
+    id: text("id").primaryKey(),
+    task: text("task").notNull(),
+    // The Monday the run's week starts on, as YYYY-MM-DD.
+    week: text("week").notNull(),
+    promptId: text("prompt_id").notNull(),
+    prompt: text("prompt").notNull(),
+    model: text("model").notNull(),
+    // Endpoint URLs in the order the agent saw them.
+    candidates: jsonb("candidates").$type<string[]>().notNull(),
+    pick: text("pick"),
+    runnerUp: text("runner_up"),
+    reason: text("reason").notNull(),
+    passedOver: jsonb("passed_over")
+      .$type<{ url: string; code: string; why: string }[]>()
+      .notNull(),
+    inputTokens: integer("input_tokens").notNull(),
+    outputTokens: integer("output_tokens").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("head_to_heads_try_idx").on(table.task, table.week, table.promptId),
+    index("head_to_heads_week_idx").on(table.week),
+  ]
+)

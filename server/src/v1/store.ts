@@ -23,6 +23,7 @@ import {
   apiReviews,
   authCodes,
   endpointHealth,
+  headToHeads,
   merchantAccounts,
   merchantClaims,
   merchantEvents,
@@ -149,6 +150,7 @@ export type ProviderKey = typeof providerKeys.$inferSelect
 export type MerchantEvent = typeof merchantEvents.$inferSelect
 export type OauthClient = typeof oauthClients.$inferSelect
 export type OauthCode = typeof oauthCodes.$inferSelect
+export type HeadToHeadTry = typeof headToHeads.$inferSelect
 // Public totals for the site. `checks` counts agents looking APIs up before
 // paying (check, search and brief calls), never request content.
 export interface SiteStats {
@@ -238,6 +240,9 @@ export interface ApiReviewStore {
   // What merchants did, newest first, for the admin dashboard.
   recordMerchantEvent(event: Omit<MerchantEvent, "createdAt">): Promise<void>
   merchantEvents(limit: number): Promise<MerchantEvent[]>
+  // Weekly head-to-head picks. Saving a try a week already has does nothing.
+  saveHeadToHead(row: Omit<HeadToHeadTry, "createdAt">): Promise<void>
+  headToHeads(filter: { weeks: string[]; task?: string }): Promise<HeadToHeadTry[]>
   saveOauthClient(client: Omit<OauthClient, "createdAt">): Promise<void>
   oauthClient(id: string): Promise<OauthClient | null>
   saveOauthCode(code: Omit<OauthCode, "usedAt">): Promise<void>
@@ -328,7 +333,7 @@ export interface ApiReviewStore {
 const CHECK_KINDS = ["check", "search", "brief"]
 // Calls that aren't an agent checking an API: the site's own pages (which say
 // so) and bare Node fetches, which is how they arrived before they did.
-const NOT_AGENTS = ["402reviews-site", "node"]
+const NOT_AGENTS = ["402reviews-site", "node", "402reviews-h2h"]
 const fromAgent = (event: { kind: string; client: string | null }) =>
   CHECK_KINDS.includes(event.kind) && !NOT_AGENTS.includes(event.client ?? "")
 
@@ -717,6 +722,22 @@ export async function postgresApiReviewStore(
         .from(merchantEvents)
         .orderBy(desc(merchantEvents.createdAt))
         .limit(limit),
+    async saveHeadToHead(row) {
+      await db.insert(headToHeads).values(row).onConflictDoNothing()
+    },
+    headToHeads: ({ weeks, task }) =>
+      weeks.length === 0
+        ? Promise.resolve([])
+        : db
+            .select()
+            .from(headToHeads)
+            .where(
+              and(
+                inArray(headToHeads.week, weeks),
+                task ? eq(headToHeads.task, task) : undefined
+              )
+            )
+            .orderBy(asc(headToHeads.createdAt)),
     async saveOauthClient(client) {
       await db.insert(oauthClients).values(client)
     },
@@ -1033,6 +1054,7 @@ export function memoryApiReviewStore(): ApiReviewStore {
   const providerKeyRows = new Map<string, ProviderKey>()
   const oauthApps = new Map<string, OauthClient>()
   const merchantLog: MerchantEvent[] = []
+  const headToHeadRows: HeadToHeadTry[] = []
   const oauthGrants = new Map<string, OauthCode>()
   const claims = new Map<string, MerchantClaim>()
   const merchantPages = new Map<string, MerchantProfile>()
@@ -1290,6 +1312,14 @@ export function memoryApiReviewStore(): ApiReviewStore {
       merchantLog.push({ ...event, createdAt: new Date() })
     },
     merchantEvents: async (limit) => [...merchantLog].reverse().slice(0, limit),
+    async saveHeadToHead(row) {
+      const taken = headToHeadRows.some(
+        (other) => other.task === row.task && other.week === row.week && other.promptId === row.promptId
+      )
+      if (!taken) headToHeadRows.push({ ...row, createdAt: new Date() })
+    },
+    headToHeads: async ({ weeks, task }) =>
+      headToHeadRows.filter((row) => weeks.includes(row.week) && (!task || row.task === task)),
     async saveOauthClient(client) {
       oauthApps.set(client.id, { ...client, createdAt: new Date() })
     },

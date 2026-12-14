@@ -20,6 +20,7 @@ import { seedingConfig } from "./v1/seeding.ts"
 import { HTTPFacilitatorClient } from "@x402/core/server"
 import { daimoClient, DEFAULT_SEED_FACILITATOR, x402Checkout } from "./v1/seeding-pay.ts"
 import { seedingFromEnv } from "./seeding/index.ts"
+import { headToHeadsFromEnv } from "./v1/head-to-head.ts"
 import { parseAdminEmails } from "./v1/admin.ts"
 import { mcpRoutes } from "./v1/mcp.ts"
 import { DEFAULT_APP_URL, oauthRoutes } from "./v1/oauth.ts"
@@ -224,6 +225,11 @@ if (isMain && process.env.FORWARD_TO) {
     baseUrl: v1.baseUrl,
     notify: v1.notify,
     sendEmail: v1.sendEmail,
+  })?.start()
+  // Weekly pick-only head to heads, when HEAD_TO_HEADS names categories.
+  headToHeadsFromEnv(env, {
+    store: v1.store,
+    call: (path, init) => app.request(path, init),
   })?.start()
   serve({ fetch: app.fetch, port })
   console.log(`server listening on http://localhost:${port} (${v1.baseUrl})`)
