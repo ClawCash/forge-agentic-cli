@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  BadgeCheck,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -25,6 +26,7 @@ import { motionTokens } from "@/components/arc/lib/motion-tokens"
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control"
 import { TextShimmer } from "@/components/arc/text-shimmer/text-shimmer"
 import { Textarea } from "@/components/arc/textarea/textarea"
+import { Tooltip } from "@/components/arc/tooltip/tooltip"
 import { LinkButton } from "@/components/merchant/link-button"
 import { Card, Grid, Page } from "@/components/merchant/page"
 import { PageTabs } from "@/components/merchant/page-tabs"
@@ -739,33 +741,67 @@ export function apiTabs(claim: Claim, active: "overview" | "head-to-head" | "pro
   )
 }
 
-export function apiTitle(claim: Claim) {
-  return claim.profile?.name || claim.domain
+const ABOUT_MAX = 180
+
+/** Cuts text to a length at a word. */
+function clipText(text: string, max: number) {
+  const plain = text.trim().replace(/\s+/g, " ")
+  if (plain.length <= max) return plain
+  const cut = plain.slice(0, max - 1)
+  return `${cut.slice(0, cut.lastIndexOf(" ") > max * 0.6 ? cut.lastIndexOf(" ") : cut.length).replace(/[\s,.;:]+$/, "")}…`
 }
 
-export function apiMeta(claim: Claim) {
+// The API's icon from its site, or its first letter when it has none.
+function ApiIcon({ name, src }: { name: string; src: string | null }) {
+  const [failed, setFailed] = useState(false)
+  if (src && !failed)
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={src} alt="" width={36} height={36} className={styles.apiIcon} onError={() => setFailed(true)} />
   return (
-    <span className={styles.titleMeta}>
-      <Badge tone="success" size="sm" dot>
-        Verified
-      </Badge>
-      <span>
-        {claim.profile?.name ? `${claim.domain}. ` : ""}
-        {claim.verified_at
-          ? `You've owned this listing since ${day(claim.verified_at)}.`
-          : "You own this listing."}
-      </span>
+    <span className={`${styles.apiIcon} ${styles.apiIconLetter}`} aria-hidden="true">
+      {name.charAt(0).toUpperCase()}
     </span>
   )
 }
 
-export function publicLink(publicUrl: string) {
-  return (
-    <LinkButton href={publicUrl} target="_blank" rel="noreferrer" variant="secondary">
-      Public page
-      <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
-    </LinkButton>
-  )
+/**
+ * The top of every tab of a verified API: its icon, name, a check for
+ * verified, a small link to its public page, and a line about it.
+ */
+export function apiHeader(claim: Claim, publicUrl: string) {
+  const name = claim.profile?.name || claim.listing?.name || claim.domain
+  const about = claim.profile?.description || claim.listing?.description
+  return {
+    title: name,
+    icon: <ApiIcon name={name} src={claim.listing?.icon_url ?? null} />,
+    titleAfter: (
+      <span className={styles.titleExtras}>
+        {claim.status === "verified" && (
+          <Tooltip content="Verified: you proved you own this domain">
+            <span className={styles.verifiedCheck} role="img" aria-label="Verified" tabIndex={0}>
+              <BadgeCheck size={20} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+          </Tooltip>
+        )}
+        <LinkButton href={publicUrl} target="_blank" rel="noreferrer" variant="ghost" size="sm" aria-label="Public page">
+          <span className={styles.publicLabel}>Public page</span>
+          <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+        </LinkButton>
+      </span>
+    ),
+    description: about ? (
+      <span className={styles.about} title={about.length > ABOUT_MAX ? about : undefined}>
+        {clipText(about, ABOUT_MAX)}
+      </span>
+    ) : (
+      <span>
+        No description yet.{" "}
+        <a href={`?api=${encodeURIComponent(claim.domain)}&tab=profile`} className={styles.inlineLink}>
+          Add one
+        </a>
+      </span>
+    ),
+  }
 }
 
 // How the owner's words show on the API's public page, as they type.
@@ -840,9 +876,7 @@ export function ProfileView({ claim, publicUrl }: { claim: Claim; publicUrl: str
 
   return (
     <Page
-      title={apiTitle(claim)}
-      description={apiMeta(claim)}
-      actions={publicLink(publicUrl)}
+      {...apiHeader(claim, publicUrl)}
       tabs={apiTabs(claim, "profile")}
     >
       <Grid columns="2-1" align="start">
@@ -968,9 +1002,7 @@ export function OverviewView({
       : null
   return (
     <Page
-      title={apiTitle(claim)}
-      description={apiMeta(claim)}
-      actions={publicLink(publicUrl)}
+      {...apiHeader(claim, publicUrl)}
       tabs={apiTabs(claim, "overview")}
     >
       <div className={styles.stats}>
@@ -1525,9 +1557,7 @@ export function SeedingView({
 
   return (
     <Page
-      title={apiTitle(claim)}
-      description={apiMeta(claim)}
-      actions={publicLink(publicUrl)}
+      {...apiHeader(claim, publicUrl)}
       tabs={apiTabs(claim, "seeding")}
     >
       <Grid columns="2-1" align="start">

@@ -140,6 +140,8 @@ export interface Claim {
     file: { url: string; contents: string }
   }
   profile?: MerchantProfile | null
+  // What the API's own site says about it: name, a line about it and its icon.
+  listing?: { name: string | null; description: string | null; icon_url: string | null }
   seeding_requests?: SeedingRequest[]
   payment_failures?: { endpoint: string; error: string; created_at: string }[]
   // The API's trust tier and the steps up; older APIs may not send it.

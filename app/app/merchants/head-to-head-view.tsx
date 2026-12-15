@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/arc/empty-state/empty-state"
 import { LinkButton } from "@/components/merchant/link-button"
 import { Card, Grid, Page } from "@/components/merchant/page"
 import type { Claim, HeadToHeadData, HeadToHeadEndpoint } from "@/lib/merchant"
-import { apiMeta, apiTabs, apiTitle, modelName, publicLink, Stat } from "./views"
+import { apiHeader, apiTabs, modelName, Stat } from "./views"
 import styles from "./head-to-head-view.module.css"
 
 type Ran = Extract<HeadToHeadData, { week: string }>
@@ -219,7 +219,7 @@ export function HeadToHeadView({
   publicUrl: string
 }) {
   const shell = (children: ReactNode) => (
-    <Page title={apiTitle(claim)} description={apiMeta(claim)} actions={publicLink(publicUrl)} tabs={apiTabs(claim, "head-to-head")}>
+    <Page {...apiHeader(claim, publicUrl)} tabs={apiTabs(claim, "head-to-head")}>
       {children}
     </Page>
   )

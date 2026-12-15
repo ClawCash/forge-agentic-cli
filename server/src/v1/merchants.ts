@@ -41,6 +41,7 @@ import type {
   MerchantProfile,
   ProviderKey,
   SeedingRequest,
+  ServiceProfile,
 } from "./store.ts"
 import {
   ACTIVE_SEEDING,
@@ -284,13 +285,14 @@ export function merchantRoutes(deps: {
 
   async function claimView(claim: MerchantClaim) {
     const verified = claim.status === "verified"
-    const [profile, requests, failures, domainReviews, healthRows] = verified
+    const [profile, requests, failures, domainReviews, healthRows, site] = verified
       ? await Promise.all([
           deps.store.merchantProfiles([claim.domain]),
           deps.store.seedingRequests({ domain: claim.domain }),
           deps.store.listPaymentFailures([claim.domain]),
           deps.store.listByDomains([claim.domain]),
           deps.store.listHealthByDomains([claim.domain]),
+          deps.store.getProfiles([claim.domain]),
         ])
       : [
           new Map<string, MerchantProfile>(),
@@ -298,7 +300,9 @@ export function merchantRoutes(deps: {
           [] as Awaited<ReturnType<ApiReviewStore["listPaymentFailures"]>>,
           [],
           [],
+          new Map<string, ServiceProfile>(),
         ]
+    const listing = site.get(claim.domain)
     const results = await deps.store.seedingResults(requests.map((r) => r.id))
     // The reviews each run published, for its report.
     const reviewIds = [...new Set(results.flatMap((r) => (r.reviewId ? [r.reviewId] : [])))]
@@ -317,6 +321,12 @@ export function merchantRoutes(deps: {
       }),
       ...(verified && {
         profile: profileView(profile.get(claim.domain)),
+        // What the API's own site says: its name, a line about it and its icon.
+        listing: {
+          name: listing?.name ?? null,
+          description: listing?.description ?? null,
+          icon_url: listing?.iconData ? `${deps.baseUrl}/v1/services/${claim.domain}/icon` : null,
+        },
         seeding_requests: requests.map((request) =>
           view(request, results, reviews)
         ),

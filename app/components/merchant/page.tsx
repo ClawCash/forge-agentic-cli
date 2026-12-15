@@ -2,14 +2,22 @@ import type { ReactNode } from "react";
 import styles from "./page.module.css";
 
 /** The one page container for dashboard views: gutter, max width and header rhythm. */
-export function Page({ title, description, actions, back, tabs, children }: { title: string; description?: ReactNode; actions?: ReactNode; back?: ReactNode; tabs?: ReactNode; children: ReactNode }) {
+export function Page({ title, description, actions, back, tabs, icon, titleAfter, children }: { title: string; description?: ReactNode; actions?: ReactNode; back?: ReactNode; tabs?: ReactNode; icon?: ReactNode; titleAfter?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.page}>
       <div className={styles.top}>
         <header className={styles.header}>
           <div className={styles.heading}>
             {back}
-            <h1 className={styles.title}>{title}</h1>
+            {icon || titleAfter ? (
+              <div className={styles.titleRow}>
+                {icon}
+                <h1 className={`${styles.title} ${styles.titleClip}`}>{title}</h1>
+                {titleAfter}
+              </div>
+            ) : (
+              <h1 className={styles.title}>{title}</h1>
+            )}
             {description && <p className={styles.description}>{description}</p>}
           </div>
           {actions && <div className={styles.actions}>{actions}</div>}
