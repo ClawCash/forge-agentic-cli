@@ -49,6 +49,7 @@ import {
 } from "@/components/arc/theme-switch/theme-switch"
 import { Tooltip } from "@/components/arc/tooltip/tooltip"
 import { THEME_KEY } from "@/lib/merchant-theme"
+import { RemoveApiButton } from "./remove-api"
 import styles from "./shell.module.css"
 
 const FULL = 240
@@ -75,6 +76,8 @@ export type NavEntry = {
     | "activity"
     | "revenue"
   note?: string
+  /** Shows a trash button on the row that removes this API from the account. */
+  removable?: boolean
 }
 
 const ICONS: Record<NavEntry["kind"], LucideIcon> = {
@@ -288,15 +291,27 @@ function Navigation({
               </motion.div>
             )}
             <ul className={styles.list} role="list">
-              {section.items.map((entry) => (
-                <li key={entry.id}>
-                  <NavRow
-                    entry={entry}
-                    current={active === entry.id}
-                    {...shared}
-                  />
-                </li>
-              ))}
+              {section.items.map((entry) => {
+                const removable = entry.removable && !collapsed
+                return (
+                  <li key={entry.id} className={removable ? styles.removable : undefined}>
+                    <NavRow
+                      entry={entry}
+                      current={active === entry.id}
+                      {...shared}
+                    />
+                    {removable && (
+                      <span className={styles.removeSlot}>
+                        <RemoveApiButton
+                          domain={entry.label}
+                          verified={entry.kind === "verified"}
+                          current={active === entry.id}
+                        />
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )

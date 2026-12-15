@@ -164,3 +164,13 @@
 .signOut { display: flex; flex: none; margin: 0; }
 .topbarEnd { display: flex; flex: none; align-items: center; gap: 8px; }
 .siteName { color: var(--text-secondary); }
+
+/* A trash button at the end of an API's row, shown on hover or focus and always on touch. */
+.removable { position: relative; }
+.removeSlot { position: absolute; top: 50%; right: 6px; display: flex; opacity: 0; transform: translateY(-50%); transition: opacity var(--duration-fast) var(--ease-standard); }
+.removable:hover .removeSlot, .removable:focus-within .removeSlot { opacity: 1; }
+.removable:hover .item, .removable:focus-within .item { padding-right: 34px; }
+@media (pointer: coarse) {
+  .removeSlot { opacity: 1; }
+  .removable .item { padding-right: 34px; }
+}

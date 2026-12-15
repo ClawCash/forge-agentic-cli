@@ -907,25 +907,3 @@
   }
 }
 
-/* Remove an API */
-
-.removeButton {
-  justify-self: start;
-}
-
-.removeConfirm {
-  display: grid;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
-  line-height: 1.45;
-}
-
-.removeConfirm strong {
-  font-weight: 500;
-}
-
-.removeActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}

@@ -329,65 +329,9 @@ export function VerifyView({ claim }: { claim: Claim }) {
               Check now
             </Button>
           </Card>
-          <RemoveApi claim={claim} />
         </div>
       </Grid>
     </Page>
-  )
-}
-
-// Takes an API off the owner's account, after they confirm. Its reviews and
-// public page stay.
-export function RemoveApi({ claim }: { claim: Claim }) {
-  const router = useRouter()
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const verified = claim.status === "verified"
-
-  async function remove() {
-    setBusy(true)
-    setError(null)
-    const { ok, data } = await act("remove", claim.domain, {})
-    if (!ok) {
-      setBusy(false)
-      setError(String(data.error ?? "Couldn't remove it. Try again."))
-      return
-    }
-    router.replace(window.location.pathname)
-    router.refresh()
-  }
-
-  return (
-    <Card
-      title={verified ? "Remove this API" : "Remove this claim"}
-      description={
-        verified
-          ? "Takes it off your account. Its reviews and public page stay, without the Verified badge or your profile. Seeding and weekly emails stop. You can claim it again any time."
-          : "Stops verifying it and takes it off your account. You can claim it again any time."
-      }
-    >
-      {confirming ? (
-        <div className={styles.removeConfirm} role="group" aria-label="Confirm removal">
-          <p>
-            Remove <strong>{claim.domain}</strong> from your APIs?
-          </p>
-          <div className={styles.removeActions}>
-            <Button variant="danger" size="sm" onClick={remove} loading={busy}>
-              Remove
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={busy}>
-              Cancel
-            </Button>
-          </div>
-          {error && <ErrorText>{error}</ErrorText>}
-        </div>
-      ) : (
-        <Button variant="secondary" size="sm" className={styles.removeButton} onClick={() => setConfirming(true)}>
-          {verified ? "Remove API" : "Remove claim"}
-        </Button>
-      )}
-    </Card>
   )
 }
 
@@ -963,10 +907,7 @@ export function ProfileView({ claim, publicUrl }: { claim: Claim; publicUrl: str
             </div>
           </form>
         </Card>
-        <div className={styles.column}>
-          <ProfilePreview domain={claim.domain} values={values} />
-          <RemoveApi claim={claim} />
-        </div>
+        <ProfilePreview domain={claim.domain} values={values} />
       </Grid>
     </Page>
   )

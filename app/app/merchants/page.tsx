@@ -117,6 +117,7 @@ export default async function MerchantsPage({
     label: claim.domain,
     href: `?api=${encodeURIComponent(claim.domain)}`,
     kind: claim.status === "verified" ? "verified" : "pending",
+    removable: true,
   }))
   const sections: NavSection[] = [
     {
