@@ -45,6 +45,8 @@ import {
   usageEvents,
   usedProofs,
   users,
+  weeklyEmailPrefs,
+  weeklyEmails,
 } from "../db/schema.ts"
 
 export type ServiceProfile = typeof serviceProfiles.$inferSelect
@@ -151,6 +153,8 @@ export type MerchantEvent = typeof merchantEvents.$inferSelect
 export type OauthClient = typeof oauthClients.$inferSelect
 export type OauthCode = typeof oauthCodes.$inferSelect
 export type HeadToHeadTry = typeof headToHeads.$inferSelect
+export type WeeklyEmailPref = typeof weeklyEmailPrefs.$inferSelect
+export type WeeklyEmailSend = typeof weeklyEmails.$inferSelect
 // Public totals for the site. `checks` counts agents looking APIs up before
 // paying (check, search and brief calls), never request content.
 export interface SiteStats {
@@ -243,6 +247,17 @@ export interface ApiReviewStore {
   // Weekly head-to-head picks. Saving a try a week already has does nothing.
   saveHeadToHead(row: Omit<HeadToHeadTry, "createdAt">): Promise<void>
   headToHeads(filter: { weeks: string[]; task?: string }): Promise<HeadToHeadTry[]>
+  // Weekly email settings. ensureWeeklyEmailPref keeps an existing row's token.
+  weeklyEmailPrefs(emails: string[]): Promise<WeeklyEmailPref[]>
+  ensureWeeklyEmailPref(email: string, token: string): Promise<WeeklyEmailPref>
+  weeklyEmailPrefByToken(token: string): Promise<WeeklyEmailPref | null>
+  setWeeklyEmailsOff(token: string, offAt: Date | null): Promise<WeeklyEmailPref | null>
+  // Weekly sends. startWeeklyEmail is false when that email was already sent
+  // or is being sent; dropWeeklyEmail undoes a start whose send failed.
+  startWeeklyEmail(row: Pick<WeeklyEmailSend, "id" | "week" | "domain" | "email">): Promise<boolean>
+  finishWeeklyEmail(id: string, sent: { kind: string; subject: string; sentAt: Date }): Promise<void>
+  dropWeeklyEmail(id: string): Promise<void>
+  weeklyEmailSends(week: string): Promise<WeeklyEmailSend[]>
   saveOauthClient(client: Omit<OauthClient, "createdAt">): Promise<void>
   oauthClient(id: string): Promise<OauthClient | null>
   saveOauthCode(code: Omit<OauthCode, "usedAt">): Promise<void>
@@ -738,6 +753,52 @@ export async function postgresApiReviewStore(
               )
             )
             .orderBy(asc(headToHeads.createdAt)),
+    weeklyEmailPrefs: (emails) =>
+      emails.length === 0
+        ? Promise.resolve([])
+        : db.select().from(weeklyEmailPrefs).where(inArray(weeklyEmailPrefs.email, emails)),
+    async ensureWeeklyEmailPref(email, token) {
+      await db.insert(weeklyEmailPrefs).values({ email, token }).onConflictDoNothing()
+      const [row] = await db.select().from(weeklyEmailPrefs).where(eq(weeklyEmailPrefs.email, email))
+      return row
+    },
+    async weeklyEmailPrefByToken(token) {
+      const [row] = await db.select().from(weeklyEmailPrefs).where(eq(weeklyEmailPrefs.token, token))
+      return row ?? null
+    },
+    async setWeeklyEmailsOff(token, offAt) {
+      const [row] = await db
+        .update(weeklyEmailPrefs)
+        .set({ offAt })
+        .where(eq(weeklyEmailPrefs.token, token))
+        .returning()
+      return row ?? null
+    },
+    async startWeeklyEmail(row) {
+      const inserted = await db
+        .insert(weeklyEmails)
+        .values(row)
+        .onConflictDoNothing()
+        .returning({ id: weeklyEmails.id })
+      return inserted.length > 0
+    },
+    async finishWeeklyEmail(id, sent) {
+      await db
+        .update(weeklyEmails)
+        .set({ status: "sent", ...sent })
+        .where(eq(weeklyEmails.id, id))
+    },
+    async dropWeeklyEmail(id) {
+      await db
+        .delete(weeklyEmails)
+        .where(and(eq(weeklyEmails.id, id), eq(weeklyEmails.status, "sending")))
+    },
+    weeklyEmailSends: (week) =>
+      db
+        .select()
+        .from(weeklyEmails)
+        .where(eq(weeklyEmails.week, week))
+        .orderBy(asc(weeklyEmails.createdAt)),
     async saveOauthClient(client) {
       await db.insert(oauthClients).values(client)
     },
@@ -1055,6 +1116,8 @@ export function memoryApiReviewStore(): ApiReviewStore {
   const oauthApps = new Map<string, OauthClient>()
   const merchantLog: MerchantEvent[] = []
   const headToHeadRows: HeadToHeadTry[] = []
+  const weeklyPrefs = new Map<string, WeeklyEmailPref>()
+  const weeklySends = new Map<string, WeeklyEmailSend>()
   const oauthGrants = new Map<string, OauthCode>()
   const claims = new Map<string, MerchantClaim>()
   const merchantPages = new Map<string, MerchantProfile>()
@@ -1320,6 +1383,35 @@ export function memoryApiReviewStore(): ApiReviewStore {
     },
     headToHeads: async ({ weeks, task }) =>
       headToHeadRows.filter((row) => weeks.includes(row.week) && (!task || row.task === task)),
+    weeklyEmailPrefs: async (emails) => [...weeklyPrefs.values()].filter((pref) => emails.includes(pref.email)),
+    async ensureWeeklyEmailPref(email, token) {
+      const existing = weeklyPrefs.get(email)
+      if (existing) return existing
+      const pref = { email, token, offAt: null, createdAt: new Date() }
+      weeklyPrefs.set(email, pref)
+      return pref
+    },
+    weeklyEmailPrefByToken: async (token) =>
+      [...weeklyPrefs.values()].find((pref) => pref.token === token) ?? null,
+    async setWeeklyEmailsOff(token, offAt) {
+      const pref = [...weeklyPrefs.values()].find((pref) => pref.token === token)
+      if (!pref) return null
+      pref.offAt = offAt
+      return pref
+    },
+    async startWeeklyEmail(row) {
+      if (weeklySends.has(row.id)) return false
+      weeklySends.set(row.id, { ...row, status: "sending", kind: null, subject: null, sentAt: null, createdAt: new Date() })
+      return true
+    },
+    async finishWeeklyEmail(id, sent) {
+      const row = weeklySends.get(id)
+      if (row) Object.assign(row, { status: "sent", ...sent })
+    },
+    async dropWeeklyEmail(id) {
+      if (weeklySends.get(id)?.status === "sending") weeklySends.delete(id)
+    },
+    weeklyEmailSends: async (week) => [...weeklySends.values()].filter((row) => row.week === week),
     async saveOauthClient(client) {
       oauthApps.set(client.id, { ...client, createdAt: new Date() })
     },

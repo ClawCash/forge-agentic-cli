@@ -407,6 +407,8 @@ export function headToHeadsFromEnv(
   deps: {
     store: ApiReviewStore
     call: (path: string, init: RequestInit) => Response | Promise<Response>
+    /** Runs after each hourly pass, such as sending the weekly emails. */
+    afterRun?: ((week: string) => Promise<unknown>) | null
   }
 ) {
   const tasks = headToHeadTasks(env.HEAD_TO_HEADS)
@@ -427,6 +429,9 @@ export function headToHeadsFromEnv(
   }
   console.log(`head to heads are on for ${tasks.join(", ")}`)
   return headToHeadScheduler({
-    run: (week) => runWeek({ candidates: storeCandidates(deps.store), check, pick, store: deps.store }, week, tasks),
+    run: async (week) => {
+      await runWeek({ candidates: storeCandidates(deps.store), check, pick, store: deps.store }, week, tasks)
+      await deps.afterRun?.(week)
+    },
   })
 }

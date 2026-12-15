@@ -71,6 +71,7 @@ import {
   type ServiceProfile,
 } from "./store.ts"
 import { locate, type PaymentTerms, type ReadTerms } from "./terms.ts"
+import { weeklyEmailRoutes } from "./weekly-send.ts"
 
 // The free reviews API. Search, check, probe and the leaderboard need nothing.
 // Writing a review needs a quick email signup and proof that the writer's
@@ -490,6 +491,9 @@ export function v1Routes(given: V1Deps) {
       }
     )
   })
+
+  // Unsubscribe pages for the weekly email: not API usage either.
+  app.route("/weekly", weeklyEmailRoutes({ store: deps.store }))
 
   // ?as_of=<ISO time> or X-As-Of: answer from the reviews as they stood then.
   app.use("*", async (c, next) => {

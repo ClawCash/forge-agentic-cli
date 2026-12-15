@@ -596,3 +596,36 @@ export const headToHeads = pgTable(
     index("head_to_heads_week_idx").on(table.week),
   ]
 )
+
+// Whether an address gets the weekly email. The token goes in the email's
+// unsubscribe link, so the link never carries the address itself.
+export const weeklyEmailPrefs = pgTable("weekly_email_prefs", {
+  email: text("email").primaryKey(),
+  token: text("token").notNull().unique(),
+  offAt: timestamp("off_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+
+// Each weekly email: one per week, API and address. A row is written before
+// the send, so two runs can't both send it; a failed send removes its row.
+export const weeklyEmails = pgTable(
+  "weekly_emails",
+  {
+    // week:domain:email
+    id: text("id").primaryKey(),
+    week: text("week").notNull(),
+    domain: text("domain").notNull(),
+    email: text("email").notNull(),
+    // sending → sent
+    status: text("status").notNull().default("sending"),
+    kind: text("kind"),
+    subject: text("subject"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("weekly_emails_week_idx").on(table.week)]
+)

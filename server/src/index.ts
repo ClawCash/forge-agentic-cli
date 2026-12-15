@@ -21,6 +21,7 @@ import { HTTPFacilitatorClient } from "@x402/core/server"
 import { daimoClient, DEFAULT_SEED_FACILITATOR, x402Checkout } from "./v1/seeding-pay.ts"
 import { seedingFromEnv } from "./seeding/index.ts"
 import { headToHeadsFromEnv } from "./v1/head-to-head.ts"
+import { weeklyEmailsFromEnv } from "./v1/weekly-send.ts"
 import { parseAdminEmails } from "./v1/admin.ts"
 import { mcpRoutes } from "./v1/mcp.ts"
 import { DEFAULT_APP_URL, oauthRoutes } from "./v1/oauth.ts"
@@ -226,10 +227,12 @@ if (isMain && process.env.FORWARD_TO) {
     notify: v1.notify,
     sendEmail: v1.sendEmail,
   })?.start()
-  // Weekly pick-only head to heads, when HEAD_TO_HEADS names categories.
+  // Weekly pick-only head to heads, when HEAD_TO_HEADS names categories, and
+  // the weekly email built from them, when WEEKLY_EMAILS is preview or on.
   headToHeadsFromEnv(env, {
     store: v1.store,
     call: (path, init) => app.request(path, init),
+    afterRun: weeklyEmailsFromEnv(env, { store: v1.store, apiUrl: v1.baseUrl }),
   })?.start()
   serve({ fetch: app.fetch, port })
   console.log(`server listening on http://localhost:${port} (${v1.baseUrl})`)
