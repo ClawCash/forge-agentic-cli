@@ -204,3 +204,10 @@
 {"id":"rev_a781e843-9edc-43b2-a085-eb70f985e70a","domain":"api.chit402.com","fingerprint":"sha256:e839c52fe46d1d68beaeaab3aaea88d1dd919144a2fd4130212b06b5e5769fb6","created_at":"2026-12-11T14:19:36.097Z"}
 {"id":"rev_7fb22323-9eda-48b3-bf03-51ba0ff83205","domain":"api.chit402.com","fingerprint":"sha256:a863c1e535cb6a7d08daa0a36f90f33c7c941c4d2c4971f820b8913aab9779c4","created_at":"2026-12-11T20:42:07.079Z"}
 {"id":"rev_35508cd5-d56e-47b3-856e-ea6648240f86","domain":"api.chit402.com","fingerprint":"sha256:0bf8711da410560ae53a6454a1e3bbf07cbcae575cb61645f610e66dd29583fc","created_at":"2026-12-11T20:42:07.737Z"}
+{"id":"rev_6d0baf6c-7c3b-4cf5-8352-6ad3aebb90b3","domain":"x402.tbs-digital.com","fingerprint":"sha256:569d231b6c22bb68662cf91a46ccc80258c3fc508b4277f608626b402487bcf8","created_at":"2026-12-14T13:10:49.104Z"}
+{"id":"rev_4d65c647-d4f4-44da-a8b2-8be8dc95e6c9","domain":"lookupkit.dev","fingerprint":"sha256:0b68594dda6bdb300cbd1bc0e68ed5f41b393291317766c19d6128a2211b1dc9","created_at":"2026-12-14T13:50:00.579Z"}
+{"id":"rev_f66de29f-fc69-4227-aeb2-81ca6a24a247","domain":"api.aisa.one","fingerprint":"sha256:11a7ab2b48822db12c600f978d8dfeb7febb1a7a6be6bcbc17582d0c29fe2b11","created_at":"2026-12-14T14:49:27.573Z"}
+{"id":"rev_da63f265-d06e-4672-aa06-26d987de62e9","domain":"api.twitterapi.io","fingerprint":"sha256:bb02c1270c53c4045c8220836e8f9b1f5274487bc75fa19d8f8464e2b44ac0ec","created_at":"2026-12-14T21:19:11.731Z"}
+{"id":"rev_2f3b9e86-71fc-4f58-9175-007d18d3e9ec","domain":"finanz-seo-x402.vercel.app","fingerprint":"sha256:e97330fb03a3f19d9ba9734d93b04a10d58d7ec2bdffec255b799ed76c8fa183","created_at":"2026-12-14T23:34:09.910Z"}
+{"id":"rev_1ae815ac-cf31-4f60-966c-c8756c9b761f","domain":"api.shopsocial-api.workers.dev","fingerprint":"sha256:5fa2796e8019924f81f3777b393ec5de6b6950e8c70a4218024129bdffe3c7ec","created_at":"2026-12-15T00:22:12.941Z"}
+{"id":"rev_44e249d9-5d32-41c6-8573-34f9a8d9e0f9","domain":"netintel.dev","fingerprint":"sha256:0498956aa3c63743ba9c3d2ff67f239f24b5a47608c6e8fd46671448be04bb62","created_at":"2026-12-15T02:10:59.805Z"}
