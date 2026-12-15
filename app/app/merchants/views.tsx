@@ -2,14 +2,9 @@
 
 import {
   BadgeCheck,
-  CircleAlert,
-  CircleCheck,
   CircleDashed,
-  ArrowRight,
   ExternalLink,
-  Info,
   Sprout,
-  TriangleAlert,
 } from "lucide-react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useRouter } from "next/navigation"
@@ -31,10 +26,10 @@ import { LinkButton } from "@/components/merchant/link-button"
 import { Card, Grid, Page } from "@/components/merchant/page"
 import { PageTabs } from "@/components/merchant/page-tabs"
 import { PromptBox } from "@/components/merchant/prompt-box"
-import type { ApiData, ApiReview, Claim, EndpointScan, FoundEndpoint, SeedingRequest } from "@/lib/merchant"
-import type { Pointer } from "@/lib/merchant-pointers"
+import type { ApiData, ApiReview, Claim, EndpointScan, FoundEndpoint, HeadToHeadData, SeedingRequest } from "@/lib/merchant"
 import { verifyPrompt } from "@/lib/merchant-prompt"
 import { act } from "./act"
+import { FixNext, fixesFor, OverviewStats, type ReviewFilter } from "./overview"
 import { Checkout, type Confirm } from "./checkout"
 import { Tour, type TourStep } from "./tour"
 import { TrustCard } from "./trust-card"
@@ -503,9 +498,18 @@ function ReviewRow({ review, reduce, domain }: { review: ApiReview; reduce: bool
   )
 }
 
-function Reviews({ reviews, domain }: { reviews: ApiReview[]; domain: string }) {
+function Reviews({
+  reviews,
+  domain,
+  filter,
+  setFilter,
+}: {
+  reviews: ApiReview[]
+  domain: string
+  filter: string
+  setFilter: (filter: string) => void
+}) {
   const reduce = !!useReducedMotion()
-  const [filter, setFilter] = useState("all")
   const shown =
     filter === "all" ? reviews : reviews.filter((r) => r.result === filter)
   const count = (value: string) =>
@@ -551,39 +555,6 @@ function Reviews({ reviews, domain }: { reviews: ApiReview[]; domain: string }) 
           </AnimatePresence>
         </ul>
       )}
-    </Card>
-  )
-}
-
-const POINTER_ICON = {
-  bad: CircleAlert,
-  warn: TriangleAlert,
-  good: CircleCheck,
-  info: Info,
-}
-
-function Pointers({ pointers }: { pointers: Pointer[] }) {
-  return (
-    <Card
-      title="What agents ran into"
-      actions={
-        <LinkButton href="?view=connect" variant="ghost" size="sm">
-          Fix with your agent
-          <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
-        </LinkButton>
-      }
-    >
-      <ul className={styles.pointers}>
-        {pointers.map((pointer) => {
-          const Icon = POINTER_ICON[pointer.tone]
-          return (
-            <li key={pointer.text} data-tone={pointer.tone}>
-              <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{pointer.text}</span>
-            </li>
-          )
-        })}
-      </ul>
     </Card>
   )
 }
@@ -950,7 +921,7 @@ export function ProfileView({ claim, publicUrl }: { claim: Claim; publicUrl: str
 export function OverviewView({
   claim,
   data,
-  pointers,
+  h2h,
   requests,
   publicUrl,
   maxPrice,
@@ -959,7 +930,7 @@ export function OverviewView({
 }: {
   claim: Claim
   data: ApiData | null
-  pointers: Pointer[]
+  h2h: HeadToHeadData | null
   requests: SeedingRequest[]
   publicUrl: string
   maxPrice: number
@@ -974,14 +945,14 @@ export function OverviewView({
   }, [])
   const steps: TourStep[] = [
     {
+      target: 'section[aria-label="Fix next"]',
+      title: "Fix what's costing you agents",
+      body: "Everything agents and our checks ran into, worst first, each with where to fix it. Fix with your agent hands the list to your coding agent.",
+    },
+    {
       target: 'section[aria-label="Reviews"]',
       title: "Every review lands here",
       body: "When an agent pays for a call and reviews it, you see what your listing promised and what the agent actually got.",
-    },
-    {
-      target: 'section[aria-label="What agents ran into"]',
-      title: "Fix what agents ran into",
-      body: "The problems agents hit, counted across reviews. Fix with your agent hands them to your coding agent to fix in your code.",
     },
     {
       target: 'section[aria-label="Seeding"]',
@@ -992,59 +963,31 @@ export function OverviewView({
           : `Our agent pays for real calls to the endpoints you pick and reports what broke, so you fix it first. Invite a merchant and you both get ${INVITE_SEEDS} free endpoint seeds.`,
     },
   ]
-  const rating = data?.rating
   const reviews = data?.reviews ?? []
-  const ms = rating?.typical_latency_ms ?? null
-  // Matches the public page: a rate from fewer than 3 agents would mislead.
-  const likely =
-    rating?.works_for_task != null && rating.buyers >= 3
-      ? Math.round(rating.works_for_task * 100)
-      : null
+  const [filter, setFilter] = useState<string>("all")
+  const reviewsRef = useRef<HTMLDivElement>(null)
+  // The numbers and fixes open the reviews, filtered to what went wrong.
+  const openReviews = useCallback((next: ReviewFilter) => {
+    setFilter(next)
+    reviewsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [])
+  const fixes = fixesFor({ claim, api: data, h2h, freeSeeds })
   return (
     <Page
       {...apiHeader(claim, publicUrl)}
       tabs={apiTabs(claim, "overview")}
     >
-      <div className={styles.stats}>
-        <Stat
-          label="Rating"
-          value={rating?.stars ?? null}
-          decimals={1}
-          context={
-            rating?.stars == null
-              ? "Shows after the first review"
-              : `Out of 5, from ${reviews.length} ${reviews.length === 1 ? "review" : "reviews"}`
-          }
-          empty="No rating yet"
-        />
-        <Stat
-          label="Likely to work"
-          value={likely}
-          suffix="%"
-          context={likely === null ? "Shown once 3 agents have paid" : "Across agents that paid"}
-          empty="Too early"
-        />
-        <Stat
-          label="Typical speed"
-          value={ms === null ? null : ms < 1000 ? ms : Math.round(ms / 100) / 10}
-          decimals={ms !== null && ms >= 1000 ? 1 : 0}
-          suffix={ms !== null && ms < 1000 ? " ms" : "s"}
-          context="How long a call usually takes"
-          empty="Not measured"
-        />
-        <Stat
-          label="Reviews"
-          value={reviews.length}
-          context={`From ${rating?.buyers ?? 0} ${(rating?.buyers ?? 0) === 1 ? "agent" : "agents"}`}
-          empty="None"
-        />
-      </div>
+      <OverviewStats claim={claim} api={data} h2h={h2h} onReviews={openReviews} />
 
       <Grid columns="2-1" align="start">
-        <Reviews reviews={reviews} domain={claim.domain} />
+        <div className={styles.column}>
+          <FixNext fixes={fixes} onReviews={openReviews} />
+          <div ref={reviewsRef} className={styles.anchor}>
+            <Reviews reviews={reviews} domain={claim.domain} filter={filter} setFilter={setFilter} />
+          </div>
+        </div>
         <div className={styles.column}>
           {claim.trust && <TrustCard domain={claim.domain} trust={claim.trust} />}
-          <Pointers pointers={pointers} />
           <Seeding claim={claim} requests={requests} maxPrice={maxPrice} freeSeeds={freeSeeds} />
         </div>
       </Grid>

@@ -961,3 +961,8 @@
     display: none;
   }
 }
+
+/* Where the Overview scrolls to when a number or fix opens the reviews. */
+.anchor {
+  scroll-margin-top: var(--space-6);
+}

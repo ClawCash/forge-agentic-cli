@@ -1,0 +1,261 @@
+/* The four numbers */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.stat {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  padding: var(--space-5);
+  background: var(--surface);
+  box-shadow: var(--shadow-resting);
+  text-align: left;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .statLink:hover {
+    border-color: var(--border-strong, var(--border));
+    box-shadow: var(--shadow-raised, var(--shadow-resting));
+  }
+}
+
+.statLink:has(.cover:focus-visible) {
+  outline: 2px solid var(--focus-ring, var(--foreground));
+  outline-offset: 2px;
+}
+
+/* Covers the box so all of it opens; the (i) sits above it. */
+.cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cover:focus-visible {
+  outline: none;
+}
+
+.statHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.statLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.dot[data-tone="good"] {
+  background: var(--success);
+}
+
+.dot[data-tone="warn"] {
+  background: var(--warning);
+}
+
+.dot[data-tone="bad"] {
+  background: var(--danger);
+}
+
+.info {
+  position: relative;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.statValue,
+.statEmpty {
+  display: block;
+  margin-top: var(--space-6);
+  font-family: var(--font-display);
+  font-size: var(--text-3xl);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-display);
+  line-height: 1.1;
+}
+
+.statEmpty {
+  color: var(--text-muted);
+  font-size: var(--text-xl);
+  line-height: calc(var(--text-3xl) * 1.1);
+}
+
+.statNote {
+  margin-top: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.statNote[data-tone="good"] {
+  color: var(--success);
+}
+
+.statNote[data-tone="warn"] {
+  color: var(--warning);
+}
+
+.statNote[data-tone="bad"] {
+  color: var(--danger);
+}
+
+.trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Fix next */
+
+.fixes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fixes li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.fixes li:first-child {
+  padding-top: 0;
+}
+
+.fixes li:last-child {
+  padding-bottom: 0;
+}
+
+.fixes li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.fixIcon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.fixes li[data-tone="bad"] .fixIcon {
+  color: var(--danger);
+}
+
+.fixes li[data-tone="warn"] .fixIcon {
+  color: var(--warning);
+}
+
+.fixText {
+  flex: 1;
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.fixText code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.fixAction {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fixAction:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+.more {
+  justify-self: start;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.clear {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.clear svg {
+  color: var(--success);
+}
+
+@container content (max-width: 960px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container content (max-width: 560px) {
+  .fixes li {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+
+  .fixText {
+    flex-basis: calc(100% - 28px);
+  }
+
+  .fixAction {
+    margin-left: 28px;
+  }
+}

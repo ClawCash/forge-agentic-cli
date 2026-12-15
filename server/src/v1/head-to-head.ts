@@ -388,8 +388,34 @@ const promptNumber = (row: HeadToHeadTry) => Number(row.promptId.split("-").pop(
  * agent picked and why it passed over this API, the fixes, and the weeks
  * before.
  */
+/** The middle of a list of numbers. */
+function median(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * How an API's typical call time compares with the others agents could pick
+ * in its category, from the latencies its reviews measured.
+ */
+export function speedRank(rows: { domain: string; latencyMs: number | null }[], domain: string, rivals: Set<string>) {
+  const times = new Map<string, number[]>()
+  for (const row of rows) {
+    if (row.latencyMs == null || row.latencyMs <= 0) continue
+    if (row.domain !== domain && !rivals.has(row.domain)) continue
+    times.set(row.domain, [...(times.get(row.domain) ?? []), row.latencyMs])
+  }
+  const mine = times.get(domain)
+  if (!mine) return null
+  const ms = median(mine)
+  const others = [...times].filter(([host]) => host !== domain).map(([, list]) => median(list))
+  if (others.length === 0) return null
+  return { ms: Math.round(ms), faster_than: others.filter((other) => other > ms).length, compared: others.length }
+}
+
 export async function headToHeadView(
-  store: Pick<ApiReviewStore, "headToHeads" | "merchantProfiles">,
+  store: Pick<ApiReviewStore, "headToHeads" | "merchantProfiles" | "listByTask">,
   domain: string,
   now = new Date()
 ) {
@@ -412,7 +438,10 @@ export async function headToHeadView(
   const picks = weeklyPicks(domain, found.rows, ofTask(previousWeek(week)))
   const mine = (url: string | null) => !!url && hostOf(url) === domain
   const others = new Set(found.rows.flatMap((row) => row.candidates.map(hostOf)).filter((host) => host !== domain))
-  const profiles = await store.merchantProfiles([...others])
+  const [profiles, categoryReviews] = await Promise.all([
+    store.merchantProfiles([...others]),
+    store.listByTask(task),
+  ])
   const nameOf = (host: string) => profiles.get(host)?.name?.trim() || null
   const endpoint = (url: string | null) =>
     url ? { url, domain: hostOf(url), path: pathOf(url), name: nameOf(hostOf(url)), mine: mine(url) } : null
@@ -448,6 +477,8 @@ export async function headToHeadView(
     others: others.size,
     // This API's endpoints that took part: only ones reviewed for the category do.
     in_play: [...new Set(found.rows.flatMap((row) => row.candidates).filter(mine).map(pathOf))].sort(),
+    // Its typical call time against the others in the category.
+    speed: speedRank(categoryReviews, domain, others),
     head_to_head: picks.headToHead
       .map((row) => ({ ...row, rival: { ...row.rival, name: nameOf(row.rival.domain) } }))
       .sort((a, b) => b.count - a.count),

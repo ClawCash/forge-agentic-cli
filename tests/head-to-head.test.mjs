@@ -231,3 +231,21 @@ test("HEAD_TO_HEADS names the categories, and is off when unset", () => {
   assert.deepEqual(headToHeadTasks("weather, news, nope"), ["weather", "news"])
   assert.equal(headToHeadTasks("all").length, 12)
 })
+
+test("speed is ranked against the other APIs agents could pick in the category", async () => {
+  const { speedRank } = await import("../server/src/v1/head-to-head.ts")
+  const rows = [
+    { domain: "me.example", latencyMs: 1400 },
+    { domain: "me.example", latencyMs: 1600 },
+    { domain: "slow.example", latencyMs: 3000 },
+    { domain: "slower.example", latencyMs: 5000 },
+    { domain: "fast.example", latencyMs: 800 },
+    { domain: "fast.example", latencyMs: null },
+    // Not one of this week's rivals, so it doesn't count.
+    { domain: "elsewhere.example", latencyMs: 9000 },
+  ]
+  const rivals = new Set(["slow.example", "slower.example", "fast.example"])
+  assert.deepEqual(speedRank(rows, "me.example", rivals), { ms: 1500, faster_than: 2, compared: 3 })
+  assert.equal(speedRank(rows, "unmeasured.example", rivals), null)
+  assert.equal(speedRank([{ domain: "me.example", latencyMs: 1000 }], "me.example", rivals), null)
+})

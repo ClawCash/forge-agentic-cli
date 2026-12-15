@@ -315,6 +315,7 @@ export type HeadToHeadData =
       last_week: { tries: number; picks: number; beatBy: string[] } | null
       others: number
       in_play: string[]
+      speed: { ms: number; faster_than: number; compared: number } | null
       head_to_head: {
         rival: { domain: string; name: string | null }
         side: "won" | "lost"

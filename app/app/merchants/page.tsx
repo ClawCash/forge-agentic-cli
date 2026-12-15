@@ -18,7 +18,6 @@ import {
   MERCHANT_COOKIE,
   merchantApi,
 } from "@/lib/merchant"
-import { pointersFor } from "@/lib/merchant-pointers"
 import { InviteBar, SeedsChip } from "@/components/merchant/seeds"
 import { backdropReviews } from "./review-backdrop"
 import { SignIn } from "./sign-in"
@@ -199,13 +198,13 @@ export default async function MerchantsPage({
       />
     )
   } else {
-    const data = await loadApi(current.domain)
+    const [data, h2h] = await Promise.all([loadApi(current.domain), loadHeadToHeads(current.domain, token)])
     view = (
       <OverviewView
         key={current.domain}
         claim={current}
         data={data}
-        pointers={pointersFor(data, current.payment_failures ?? [])}
+        h2h={h2h}
         requests={requests}
         publicUrl={`${SITE_URL}/s/${current.domain}`}
         maxPrice={me.limits.seed_max_price_usd}
