@@ -9,6 +9,7 @@ import {
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
+import { renderCodeEmail, type CodePurpose } from "./code-email.ts"
 import { clientIp } from "./limits.ts"
 import type { ApiReviewStore } from "./store.ts"
 
@@ -21,7 +22,7 @@ export const KEY_HEADER = "x-reviews-key"
 export type SendCode = (
   email: string,
   code: string,
-  purpose?: "signup" | "admin" | "merchant"
+  purpose?: CodePurpose
 ) => Promise<void>
 // A short plain-text email to the team, such as a new seeding request.
 export type Notify = (subject: string, text: string) => Promise<void>
@@ -40,34 +41,20 @@ const STARTS_PER_HOUR_PER_IP = 10
 export const hashKey = (key: string) =>
   createHash("sha256").update(key).digest("hex")
 
-// The address in RESEND_FROM_EMAIL, always shown as coming from 402reviews.
-export const senderOf = (from: string) =>
-  `402reviews <${/<([^>]+)>/.exec(from)?.[1] ?? from.trim()}>`
+const addressOf = (from: string) => /<([^>]+)>/.exec(from)?.[1] ?? from.trim()
 
-const CODE_EMAILS = {
-  signup: (code: string) => ({
-    subject: `${code} is your 402reviews code`,
-    text: `Your 402reviews code is ${code}.\n\nGive it to your agent to finish signing up. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`,
-  }),
-  admin: (code: string) => ({
-    subject: `${code} is your 402reviews admin code`,
-    text: `Your 402reviews admin sign-in code is ${code}.\n\nIt expires in 10 minutes. If you didn't try to sign in, you can ignore this email.`,
-  }),
-  merchant: (code: string) => ({
-    subject: `${code} is your 402reviews sign-in code`,
-    text: `Your 402reviews sign-in code is ${code}.\n\nEnter it on the page to manage your API. It expires in 10 minutes. If you didn't try to sign in, you can ignore this email.`,
-  }),
-}
+// The address in RESEND_FROM_EMAIL, always shown as coming from 402reviews.
+export const senderOf = (from: string) => `402reviews <${addressOf(from)}>`
 
 function resendEmail(apiKey: string, from: string, fetcher: typeof fetch) {
-  return async (to: string | string[], subject: string, text: string) => {
+  return async (to: string | string[], subject: string, text: string, html?: string) => {
     const res = await fetcher("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ from: senderOf(from), to, subject, text }),
+      body: JSON.stringify({ from: senderOf(from), to, subject, text, html }),
       signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) {
@@ -84,9 +71,10 @@ export function resendSender(
   const { RESEND_API_KEY: apiKey, RESEND_FROM_EMAIL: from } = env
   if (!apiKey || !from) return null
   const send = resendEmail(apiKey, from, fetcher)
+  const fromDomain = addressOf(from).split("@")[1]
   return async (email, code, purpose = "signup") => {
-    const { subject, text } = CODE_EMAILS[purpose](code)
-    await send(email, subject, text)
+    const { subject, html, text } = renderCodeEmail(code, purpose, fromDomain)
+    await send(email, subject, text, html)
   }
 }
 

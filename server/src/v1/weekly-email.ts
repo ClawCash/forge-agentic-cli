@@ -64,6 +64,8 @@ export type WeeklyEmail = {
 const MAX_SUBJECT = 40
 const MAX_REASON = 140
 
+export const SITE_URL = "https://402reviews.xyz"
+
 export const weeklyAssets = (siteUrl: string): WeeklyAssets => ({
   logo: `${siteUrl}/email/logo.png`,
   logoDark: `${siteUrl}/email/logo-dark.png`,
@@ -204,7 +206,7 @@ export function weekRange(start: string, end: string) {
   return `${day(a)} – ${b.getUTCDate()}`
 }
 
-const esc = (text: string) =>
+export const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
 
 /** Cuts agent text to a length at a word, without its own surrounding quotes. */
@@ -226,7 +228,7 @@ const codeHtml = (text: string) =>
     )
     .join("")
 
-const C = {
+export const C = {
   fg: "#18181b",
   body: "#52525b",
   muted: "#71717a",
@@ -237,7 +239,7 @@ const C = {
   themStrip: "#e4e4e7",
   chip: "#f4f4f5",
 }
-const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+export const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
 
 function squares(you: number, total: number, size: number, gap: number, radius: number) {
   const cells = Array.from({ length: total }, (_, i) => {
@@ -360,7 +362,7 @@ function alsoHtml(report: WeeklyReport, kind: WeeklyKind) {
   </td></tr>`
 }
 
-const STYLE = `
+export const STYLE = `
   body { margin: 0; padding: 0; background: #ffffff; }
   a { color: inherit; }
   @media (prefers-color-scheme: dark) {
@@ -382,6 +384,17 @@ const STYLE = `
     .cost { display: block !important; text-align: left !important; padding-top: 2px !important; }
     .h1 { font-size: 24px !important; }
   }`
+
+/** The logo and name that open every 402reviews email. */
+export const logoRow = (assets: WeeklyAssets) => `<tr><td class="pad" style="padding:36px 24px 0;">
+    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+      <td style="padding-right:8px;font-size:0;line-height:0;">
+        <img class="logoLight" src="${esc(assets.logo)}" width="20" height="20" alt="" style="display:inline-block;border:0;">
+        <img class="logoDark" src="${esc(assets.logoDark)}" width="20" height="20" alt="" style="display:none;border:0;">
+      </td>
+      <td class="fg" style="font-size:15px;font-weight:600;letter-spacing:-.01em;color:${C.fg};">402reviews</td>
+    </tr></table>
+  </td></tr>`
 
 export function renderWeeklyEmail(report: WeeklyReport, assets: WeeklyAssets): WeeklyEmail {
   const { kind, subject, preview } = weeklyHeadline(report)
@@ -418,15 +431,7 @@ export function renderWeeklyEmail(report: WeeklyReport, assets: WeeklyAssets): W
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;font-family:${FONT};color:${C.fg};">
 
-  <tr><td class="pad" style="padding:36px 24px 0;">
-    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-      <td style="padding-right:8px;font-size:0;line-height:0;">
-        <img class="logoLight" src="${esc(assets.logo)}" width="20" height="20" alt="" style="display:inline-block;border:0;">
-        <img class="logoDark" src="${esc(assets.logoDark)}" width="20" height="20" alt="" style="display:none;border:0;">
-      </td>
-      <td class="fg" style="font-size:15px;font-weight:600;letter-spacing:-.01em;color:${C.fg};">402reviews</td>
-    </tr></table>
-  </td></tr>
+  ${logoRow(assets)}
 
   ${section(`
     <div class="muted" style="font-size:13px;color:${C.muted};">${esc(api.domain)} · ${range}</div>

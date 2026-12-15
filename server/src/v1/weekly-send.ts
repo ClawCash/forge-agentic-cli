@@ -20,12 +20,11 @@ import { DEFAULT_APP_URL } from "./oauth.ts"
 import { reviewScore } from "./rating.ts"
 import type { ApiReview, ApiReviewStore, HeadToHeadTry } from "./store.ts"
 import { TIERS, trustFor } from "./trust.ts"
-import { renderWeeklyEmail, weeklyAssets, type WeeklyReport } from "./weekly-email.ts"
+import { SITE_URL, renderWeeklyEmail, weeklyAssets, type WeeklyReport } from "./weekly-email.ts"
 
 export const SEND_HOUR_UTC = 14
 const SEND_DAYS = 2
 const DAY_MS = 86_400_000
-const SITE_URL = "https://402reviews.xyz"
 
 const addDays = (date: string, days: number) =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10)

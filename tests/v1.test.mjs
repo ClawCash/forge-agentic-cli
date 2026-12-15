@@ -2784,6 +2784,33 @@ test("signup emails always come from 402reviews, at the configured address", asy
   }
 })
 
+test("a code email says who it is from, in both HTML and text", async () => {
+  const { resendSender } = await import("../server/src/v1/accounts.ts")
+  let sent
+  const send = resendSender(
+    { RESEND_API_KEY: "re_not_real", RESEND_FROM_EMAIL: "codes@mail.example.com" },
+    async (_url, init) => ((sent = JSON.parse(init.body)), Response.json({}))
+  )
+  for (const [purpose, subject] of [
+    ["signup", "123456 is your 402reviews code"],
+    ["merchant", "123456 is your 402reviews sign-in code"],
+    ["admin", "123456 is your 402reviews admin code"],
+  ]) {
+    await send("b@example.com", "123456", purpose)
+    assert.equal(sent.subject, subject)
+    for (const body of [sent.html, sent.text]) {
+      assert.match(body, /123456/)
+      assert.match(body, /expires in 10 minutes/)
+      assert.match(body, /https:\/\/402reviews\.xyz/)
+      assert.match(body, /made by Forge/)
+      assert.match(body, /mail\.example\.com/)
+      assert.doesNotMatch(body, /undefined/)
+    }
+    // Filters read hidden preview text as a trick, so there is none.
+    assert.doesNotMatch(sent.html, /mso-hide|max-height:0/)
+  }
+})
+
 test("a failed signup email reports why, without the key", async () => {
   const { resendSender } = await import("../server/src/v1/accounts.ts")
   const send = resendSender(
