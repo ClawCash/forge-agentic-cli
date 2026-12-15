@@ -40,6 +40,11 @@ const ACTIONS: Record<
     path: `claims/${encodeURIComponent(domain)}/refunds`,
     method: "POST",
   }),
+  // Takes an API off the owner's account.
+  remove: (domain) => ({
+    path: `claims/${encodeURIComponent(domain)}`,
+    method: "DELETE",
+  }),
   endpoints: (domain) => ({
     path: `claims/${encodeURIComponent(domain)}/endpoints`,
     method: "GET",

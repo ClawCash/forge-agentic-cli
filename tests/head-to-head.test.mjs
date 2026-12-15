@@ -156,11 +156,11 @@ test("an API's week: picks, matchups with the agents' reasons, and fixes", async
   assert.deepEqual(
     summary.fixes.map((fix) => [fix.title, fix.lost]),
     [
-      ["Say what `/weather` does in your listing", forecasts],
+      ["Agents needed something `/weather` doesn't do", forecasts],
       ["Get `/forecast` reviewed", forecasts],
     ]
   )
-  assert.equal(summary.fixes[0].detail, "Agents said: “Listing only covers current weather.”")
+  assert.match(summary.fixes[0].detail, /^Agents said: “Listing only covers current weather\.” If another of your endpoints does it/)
   // An API that wasn't in a category's head to heads has no tries there.
   assert.equal(headToHeadSummary(rows, "other.example").tries, 0)
 })

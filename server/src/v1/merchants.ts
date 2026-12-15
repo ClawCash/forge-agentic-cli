@@ -18,6 +18,7 @@ import {
 } from "./accounts.ts"
 import { ChainUnavailableError, type FindPayments, priceUsd } from "./chains.ts"
 import { domainHealth } from "./health.ts"
+import { headToHeadView } from "./head-to-head.ts"
 import { trustFor } from "./trust.ts"
 import {
   applySeeds,
@@ -998,6 +999,36 @@ export function merchantRoutes(deps: {
   })
 
   // The paid endpoints a verified API publishes, for picking what to seed.
+  // The owner removes an API from their account, verified or not. Its
+  // reviews and public page stay; the Verified badge, their profile text,
+  // seeding and weekly emails go with the claim. They can claim it again.
+  app.delete("/claims/:domain", async (c) => {
+    const email = await sessionEmail(c)
+    if (!email) return c.json({ error: "Sign in again" }, 401)
+    const domain = claimDomain(c.req.param("domain") ?? "")
+    const { mine } = domain ? await claimOf(email, domain) : { mine: null }
+    if (!domain || !mine) return c.json({ error: "That API isn't in your account." }, 404)
+    if (mine.status === "verified") {
+      const running = (await deps.store.seedingRequests({ domain })).some((request) =>
+        ["queued", "running"].includes(request.status)
+      )
+      if (running)
+        return c.json({ error: "A paid seeding run on this API hasn't finished. Remove it once the run is done." }, 409)
+      await deps.store.deleteMerchantProfile(domain)
+    }
+    await deps.store.deleteClaim(mine.id)
+    void record(email, "removed", domain, mine.status)
+    return c.json({ removed: domain })
+  })
+
+  // The API's latest weekly head to head, for its Head to head tab.
+  app.get("/claims/:domain/head-to-heads", async (c) => {
+    const found = await verifiedClaim(c)
+    if ("error" in found) return found.error
+    c.header("Cache-Control", "no-store")
+    return c.json(await headToHeadView(deps.store, found.domain, now()))
+  })
+
   app.get("/claims/:domain/endpoints", async (c) => {
     const found = await verifiedClaim(c)
     if ("error" in found) return found.error

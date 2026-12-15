@@ -13,8 +13,8 @@ import { createHash, randomBytes } from "node:crypto"
 import { Hono } from "hono"
 import { senderOf } from "./accounts.ts"
 import { parseAdminEmails } from "./admin.ts"
-import { CATEGORY_LABELS, HEAD_TO_HEAD_ASKS } from "./head-to-head-tasks.ts"
-import { previousWeek, weeklyPicks } from "./head-to-head.ts"
+import { CATEGORY_LABELS } from "./head-to-head-tasks.ts"
+import { mainTask, previousWeek, weeklyPicks } from "./head-to-head.ts"
 import { domainHealth } from "./health.ts"
 import { DEFAULT_APP_URL } from "./oauth.ts"
 import { reviewScore } from "./rating.ts"
@@ -56,13 +56,6 @@ export function inSendWindow(week: string, at: Date) {
 // ----------------------------------------------------------------------------
 // One API's report
 
-/** This week's tries for each category whose head to heads are all done. */
-function finishedTasks(rows: HeadToHeadTry[]) {
-  const byTask = new Map<string, HeadToHeadTry[]>()
-  for (const row of rows) byTask.set(row.task, [...(byTask.get(row.task) ?? []), row])
-  return [...byTask].filter(([task, taskRows]) => taskRows.length >= (HEAD_TO_HEAD_ASKS[task]?.length ?? Infinity))
-}
-
 /** The week's new reviews: how many, their average stars and one line an agent wrote. */
 function newReviewsOf(reviews: ApiReview[], week: string): WeeklyReport["newReviews"] {
   const from = Date.parse(`${addDays(week, -7)}T00:00:00Z`)
@@ -90,19 +83,10 @@ export async function weeklyReport(
   week: string,
   rows: { thisWeek: HeadToHeadTry[]; lastWeek: HeadToHeadTry[] }
 ): Promise<Omit<WeeklyReport, "links"> | null> {
-  let best: { task: string; picks: ReturnType<typeof weeklyPicks> } | null = null
-  for (const [task, taskRows] of finishedTasks(rows.thisWeek)) {
-    const picks = weeklyPicks(
-      domain,
-      taskRows,
-      rows.lastWeek.filter((row) => row.task === task)
-    )
-    if (picks.tries === 0) continue
-    if (!best || picks.tries > best.picks.tries || (picks.tries === best.picks.tries && picks.picks > best.picks.picks))
-      best = { task, picks }
-  }
-  if (!best) return null
-  const { task, picks } = best
+  const main = mainTask(domain, rows.thisWeek)
+  if (!main) return null
+  const { task } = main
+  const picks = weeklyPicks(domain, main.rows, rows.lastWeek.filter((row) => row.task === task))
   const rivals = [...new Set(picks.headToHead.map((row) => row.rival.domain))]
   const [profiles, reviews, health] = await Promise.all([
     store.merchantProfiles([domain, ...rivals]),
@@ -223,7 +207,7 @@ export async function sendWeek(deps: WeeklySendDeps, week: string): Promise<Week
       }
       const unsubscribe = `${deps.apiUrl.replace(/\/$/, "")}/v1/weekly/unsubscribe?t=${pref.token}`
       const email = renderWeeklyEmail(
-        { ...report, links: { dashboard: `${appUrl}/?api=${encodeURIComponent(claim.domain)}`, unsubscribe } },
+        { ...report, links: { dashboard: `${appUrl}/?api=${encodeURIComponent(claim.domain)}&tab=head-to-head`, unsubscribe } },
         assets
       )
       try {

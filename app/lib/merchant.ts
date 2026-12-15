@@ -297,3 +297,42 @@ export async function loadApi(domain: string): Promise<ApiData | null> {
   if (!res?.ok) return null
   return (await res.json().catch(() => null)) as ApiData | null
 }
+
+// An API's latest weekly head to head, from GET /v1/merchant/claims/:domain/head-to-heads.
+export type HeadToHeadEndpoint = { url: string; domain: string; path: string; name: string | null; mine: boolean }
+export type HeadToHeadData =
+  | { week: null; weeks_shown: number }
+  | {
+      week: string
+      weeks_shown: number
+      task: string
+      category: string
+      model: string | null
+      tries: number
+      picks: number
+      last_week: { tries: number; picks: number; beatBy: string[] } | null
+      others: number
+      in_play: string[]
+      head_to_head: {
+        rival: { domain: string; name: string | null }
+        side: "won" | "lost"
+        count: number
+        reason: string
+      }[]
+      fixes: { title: string; detail: string; lost: number; code?: string; path?: string }[]
+      asks: {
+        id: string
+        ask: string
+        pick: HeadToHeadEndpoint | null
+        runner_up: HeadToHeadEndpoint | null
+        reason: string
+        passed_over_you: { path: string; code: string; why: string } | null
+      }[]
+      history: { week: string; tries: number; picks: number }[]
+    }
+
+export async function loadHeadToHeads(domain: string, token: string | undefined): Promise<HeadToHeadData | null> {
+  if (!token) return null
+  const { status, data } = await merchantApi(`claims/${encodeURIComponent(domain)}/head-to-heads`, { method: "GET", token })
+  return status === 200 ? (data as unknown as HeadToHeadData) : null
+}

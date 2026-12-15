@@ -691,3 +691,97 @@ test("a verified API's paid endpoints are found from its spec, and an unpaid req
   const events = await ctx.store.merchantEvents(10)
   assert.equal(events.filter((e) => e.kind === "seeding_updated").length, 1)
 })
+
+test("an owner removes an API: its claim and profile go, its reviews stay, and it can be claimed again", async () => {
+  const ctx = setup()
+  const token = await signIn(ctx)
+  await claimAndVerify(ctx, token)
+  await ctx.app.request(
+    "/v1/merchant/claims/api.example.com/profile",
+    json({ name: "Example Data" }, token, "PUT")
+  )
+  assert.equal((await ctx.app.request("/v1/merchant/claims/elsewhere.example.com", json({}, token, "DELETE"))).status, 404)
+  assert.equal((await ctx.app.request("/v1/merchant/claims/api.example.com", json({}, undefined, "DELETE"))).status, 401)
+
+  // Not while a paid seeding run is going.
+  await ctx.store.insertSeedingRequest({
+    id: "run-1",
+    domain: "api.example.com",
+    email: "owner@example.com",
+    endpoints: [],
+    notes: null,
+    status: "queued",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+  const busy = await ctx.app.request("/v1/merchant/claims/api.example.com", json({}, token, "DELETE"))
+  assert.equal(busy.status, 409)
+  ;(await ctx.store.seedingRequests({ domain: "api.example.com" }))[0].status = "done"
+
+  const removed = await ctx.app.request("/v1/merchant/claims/api.example.com", json({}, token, "DELETE"))
+  assert.equal(removed.status, 200)
+  assert.deepEqual(await removed.json(), { removed: "api.example.com" })
+  const me = await (await ctx.app.request("/v1/merchant/me", auth(token))).json()
+  assert.deepEqual(me.claims, [])
+  assert.equal((await ctx.store.merchantProfiles(["api.example.com"])).size, 0)
+  const [event] = await ctx.store.merchantEvents(1)
+  assert.equal(event.kind, "removed")
+
+  // Someone else can now claim and verify it.
+  const other = await signIn(ctx, "new-owner@example.com")
+  const verified = await claimAndVerify(ctx, other)
+  assert.equal(verified.status, "verified")
+
+  // A pending claim can go too.
+  await ctx.app.request("/v1/merchant/claims", json({ domain: "pending.example.com" }, token))
+  const pending = await ctx.app.request("/v1/merchant/claims/pending.example.com", json({}, token, "DELETE"))
+  assert.equal(pending.status, 200)
+})
+
+test("the Head to head tab gets the API's latest finished head to head", async () => {
+  const { weekOf } = await import("../server/src/v1/head-to-head.ts")
+  const ctx = setup()
+  const token = await signIn(ctx)
+  await claimAndVerify(ctx, token)
+  const path = "/v1/merchant/claims/api.example.com/head-to-heads"
+  assert.deepEqual(await (await ctx.app.request(path, auth(token))).json(), { week: null, weeks_shown: 8 })
+
+  const week = weekOf(new Date())
+  const MINE = "https://api.example.com/cheap"
+  const RIVAL = "https://rival.example.com/weather"
+  for (let n = 1; n <= 10; n++) {
+    const won = n <= 3
+    await ctx.store.saveHeadToHead({
+      id: `try-${n}`,
+      task: "weather",
+      week,
+      promptId: `weather-${n}`,
+      prompt: `Ask ${n}`,
+      model: "claude-opus-5-5",
+      candidates: [RIVAL, MINE],
+      pick: won ? MINE : RIVAL,
+      runnerUp: won ? RIVAL : MINE,
+      reason: won ? "Cheapest." : "Has forecasts.",
+      passedOver: won ? [] : [{ url: MINE, code: "not_for_task", why: "No forecast." }],
+      inputTokens: 1,
+      outputTokens: 1,
+    })
+  }
+  const view = await (await ctx.app.request(path, auth(token))).json()
+  assert.equal(view.week, week)
+  assert.equal(view.category, "weather API")
+  assert.equal(view.picks, 3)
+  assert.equal(view.tries, 10)
+  assert.equal(view.others, 1)
+  assert.deepEqual(view.in_play, ["/cheap"])
+  assert.deepEqual(view.asks.map((ask) => ask.id).slice(0, 3), ["weather-1", "weather-2", "weather-3"])
+  assert.equal(view.asks[0].pick.mine, true)
+  assert.deepEqual(view.asks[9].passed_over_you, { path: "/cheap", code: "not_for_task", why: "No forecast." })
+  assert.equal(view.fixes[0].code, "not_for_task")
+  assert.equal(view.fixes[0].lost, 7)
+  assert.deepEqual(view.history, [{ week, tries: 10, picks: 3 }])
+
+  // Only the owner of a verified API sees it.
+  const stranger = await signIn(ctx, "stranger@example.com")
+  assert.equal((await ctx.app.request(path, auth(stranger))).status, 403)
+})

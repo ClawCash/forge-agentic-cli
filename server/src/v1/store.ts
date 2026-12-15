@@ -269,6 +269,10 @@ export interface ApiReviewStore {
   saveClaim(claim: MerchantClaim): Promise<void>
   merchantProfiles(domains: string[]): Promise<Map<string, MerchantProfile>>
   saveMerchantProfile(profile: MerchantProfile): Promise<void>
+  // An owner removing an API from their account: the claim, and the words
+  // they wrote for its page. Its reviews stay.
+  deleteClaim(id: string): Promise<void>
+  deleteMerchantProfile(domain: string): Promise<void>
   // A merchant's invite code and tour flag. createMerchantAccount keeps an
   // existing row and returns it.
   merchantAccount(email: string): Promise<MerchantAccount | null>
@@ -851,6 +855,12 @@ export async function postgresApiReviewStore(
         .from(merchantProfiles)
         .where(inArray(merchantProfiles.domain, domains))
       return new Map(rows.map((row) => [row.domain, row]))
+    },
+    async deleteClaim(id) {
+      await db.delete(merchantClaims).where(eq(merchantClaims.id, id))
+    },
+    async deleteMerchantProfile(domain) {
+      await db.delete(merchantProfiles).where(eq(merchantProfiles.domain, domain))
     },
     async saveMerchantProfile(profile) {
       await db
@@ -1455,6 +1465,12 @@ export function memoryApiReviewStore(): ApiReviewStore {
       ),
     async saveMerchantProfile(profile) {
       merchantPages.set(profile.domain, profile)
+    },
+    async deleteClaim(id) {
+      claims.delete(id)
+    },
+    async deleteMerchantProfile(domain) {
+      merchantPages.delete(domain)
     },
     merchantAccount: async (email) => merchantAccountRows.get(email) ?? null,
     merchantAccountByCode: async (code) =>

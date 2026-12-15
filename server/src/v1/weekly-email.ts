@@ -27,6 +27,9 @@ export type Fix = {
   detail: string
   /** Head to heads this cost the API this week. */
   lost: number
+  /** Why agents passed it over, and which endpoint, for the dashboard. */
+  code?: string
+  path?: string
 }
 
 export type WeeklyReport = {

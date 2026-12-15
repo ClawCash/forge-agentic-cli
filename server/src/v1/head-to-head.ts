@@ -282,7 +282,12 @@ export async function runWeek(deps: HeadToHeadDeps, week: string, tasks: string[
 // One API's week, for its owner's email
 
 const FIX_TEXT: Record<Exclude<PassCode, "other">, (path: string, why: string) => { title: string; detail: string }> = {
-  not_for_task: (path, why) => ({ title: `Say what \`${path}\` does in your listing`, detail: `Agents said: “${why}”` }),
+  // The agents wanted something this endpoint doesn't do. Often another of
+  // the API's endpoints does, and only reviewed endpoints take part.
+  not_for_task: (path, why) => ({
+    title: `Agents needed something \`${path}\` doesn't do`,
+    detail: `Agents said: “${why}” If another of your endpoints does it, get that one reviewed so agents can pick it.`,
+  }),
   no_reviews: (path) => ({ title: `Get \`${path}\` reviewed`, detail: "Agents pass over endpoints nobody has reviewed." }),
   poor_reviews: (path) => ({ title: `Fix what reviewers hit on \`${path}\``, detail: "Agents read recent reviews before paying." }),
   pricier: (path) => ({ title: `Check your price on \`${path}\``, detail: "Agents chose a cheaper API for the same job." }),
@@ -337,7 +342,7 @@ export function headToHeadSummary(rows: HeadToHeadTry[], domain: string) {
     fixes: [...fixes.values()]
       .sort((a, b) => b.lost - a.lost)
       .slice(0, 3)
-      .map((fix): Fix => ({ ...FIX_TEXT[fix.code](fix.path, clip(fix.why, 100)), lost: fix.lost })),
+      .map((fix): Fix => ({ ...FIX_TEXT[fix.code](fix.path, clip(fix.why, 100)), lost: fix.lost, code: fix.code, path: fix.path })),
     beatBy: [...beatBy],
   }
 }
@@ -354,6 +359,105 @@ export function weeklyPicks(domain: string, thisWeek: HeadToHeadTry[], lastWeek:
     lastWeek: before.tries ? { tries: before.tries, picks: before.picks, beatBy: before.beatBy } : undefined,
   }
 }
+
+/** A week's tries for each category whose head to heads are all done. */
+export function finishedTasks(rows: HeadToHeadTry[]) {
+  const byTask = new Map<string, HeadToHeadTry[]>()
+  for (const row of rows) byTask.set(row.task, [...(byTask.get(row.task) ?? []), row])
+  return [...byTask].filter(([task, taskRows]) => taskRows.length >= (HEAD_TO_HEAD_ASKS[task]?.length ?? Infinity))
+}
+
+/** The finished category an API was up against others in most that week, then where it was picked most. */
+export function mainTask(domain: string, rows: HeadToHeadTry[]) {
+  let best: { task: string; rows: HeadToHeadTry[]; tries: number; picks: number } | null = null
+  for (const [task, taskRows] of finishedTasks(rows)) {
+    const { tries, picks } = headToHeadSummary(taskRows, domain)
+    if (tries === 0) continue
+    if (!best || tries > best.tries || (tries === best.tries && picks > best.picks))
+      best = { task, rows: taskRows, tries, picks }
+  }
+  return best
+}
+
+const WEEKS_SHOWN = 8
+const promptNumber = (row: HeadToHeadTry) => Number(row.promptId.split("-").pop()) || 0
+
+/**
+ * An API's latest finished head to head, for its owner's dashboard: the
+ * week's picks against last week's, each matchup, every ask with what the
+ * agent picked and why it passed over this API, the fixes, and the weeks
+ * before.
+ */
+export async function headToHeadView(
+  store: Pick<ApiReviewStore, "headToHeads" | "merchantProfiles">,
+  domain: string,
+  now = new Date()
+) {
+  const weeks = [weekOf(now)]
+  while (weeks.length < WEEKS_SHOWN) weeks.push(previousWeek(weeks[weeks.length - 1]))
+  const rows = await store.headToHeads({ weeks })
+  const byWeek = new Map<string, HeadToHeadTry[]>()
+  for (const row of rows) byWeek.set(row.week, [...(byWeek.get(row.week) ?? []), row])
+  let found: { week: string; task: string; rows: HeadToHeadTry[] } | null = null
+  for (const week of weeks) {
+    const main = mainTask(domain, byWeek.get(week) ?? [])
+    if (main) {
+      found = { week, task: main.task, rows: main.rows }
+      break
+    }
+  }
+  if (!found) return { week: null, weeks_shown: WEEKS_SHOWN }
+  const { week, task } = found
+  const ofTask = (w: string) => (byWeek.get(w) ?? []).filter((row) => row.task === task)
+  const picks = weeklyPicks(domain, found.rows, ofTask(previousWeek(week)))
+  const mine = (url: string | null) => !!url && hostOf(url) === domain
+  const others = new Set(found.rows.flatMap((row) => row.candidates.map(hostOf)).filter((host) => host !== domain))
+  const profiles = await store.merchantProfiles([...others])
+  const nameOf = (host: string) => profiles.get(host)?.name?.trim() || null
+  const endpoint = (url: string | null) =>
+    url ? { url, domain: hostOf(url), path: pathOf(url), name: nameOf(hostOf(url)), mine: mine(url) } : null
+  const asks = found.rows
+    .filter((row) => row.candidates.some(mine))
+    .sort((a, b) => promptNumber(a) - promptNumber(b))
+    .map((row) => {
+      const passed = row.passedOver.find((entry) => mine(entry.url))
+      return {
+        id: row.promptId,
+        ask: row.prompt,
+        pick: endpoint(row.pick),
+        runner_up: endpoint(row.runnerUp),
+        reason: row.reason,
+        passed_over_you: passed ? { path: pathOf(passed.url), code: passed.code, why: passed.why } : null,
+      }
+    })
+  const history = [...weeks]
+    .reverse()
+    .flatMap((w) => {
+      const summary = headToHeadSummary(ofTask(w), domain)
+      return summary.tries ? [{ week: w, tries: summary.tries, picks: summary.picks }] : []
+    })
+  return {
+    week,
+    weeks_shown: WEEKS_SHOWN,
+    task,
+    category: CATEGORY_LABELS[task] ?? "API",
+    model: found.rows[0]?.model ?? null,
+    tries: picks.tries,
+    picks: picks.picks,
+    last_week: picks.lastWeek ?? null,
+    others: others.size,
+    // This API's endpoints that took part: only ones reviewed for the category do.
+    in_play: [...new Set(found.rows.flatMap((row) => row.candidates).filter(mine).map(pathOf))].sort(),
+    head_to_head: picks.headToHead
+      .map((row) => ({ ...row, rival: { ...row.rival, name: nameOf(row.rival.domain) } }))
+      .sort((a, b) => b.count - a.count),
+    fixes: picks.fixes,
+    asks,
+    history,
+  }
+}
+
+export type HeadToHeadView = Awaited<ReturnType<typeof headToHeadView>>
 
 // ----------------------------------------------------------------------------
 // Running every week

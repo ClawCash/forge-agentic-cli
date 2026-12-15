@@ -13,6 +13,7 @@ import {
   INVITE_CODE,
   INVITE_COOKIE,
   loadApi,
+  loadHeadToHeads,
   loadMe,
   MERCHANT_COOKIE,
   merchantApi,
@@ -24,6 +25,7 @@ import { SignIn } from "./sign-in"
 import { SignInShowcase } from "./sign-in-showcase"
 import { ConnectView } from "./connect-view"
 import { InviteView } from "./invite-view"
+import { HeadToHeadView } from "./head-to-head-view"
 import { AddView, OverviewView, ProfileView, SeedingView, VerifyView } from "./views"
 
 export const dynamic = "force-dynamic"
@@ -176,6 +178,15 @@ export default async function MerchantsPage({
         requests={current.seeding_requests ?? []}
         publicUrl={`${SITE_URL}/s/${current.domain}`}
         freeSeeds={me.free_seeds ?? 0}
+      />
+    )
+  } else if (tab === "head-to-head") {
+    view = (
+      <HeadToHeadView
+        key={current.domain}
+        claim={current}
+        data={await loadHeadToHeads(current.domain, token)}
+        publicUrl={`${SITE_URL}/s/${current.domain}`}
       />
     )
   } else if (tab === "profile") {

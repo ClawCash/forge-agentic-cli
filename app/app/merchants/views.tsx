@@ -329,15 +329,71 @@ export function VerifyView({ claim }: { claim: Claim }) {
               Check now
             </Button>
           </Card>
+          <RemoveApi claim={claim} />
         </div>
       </Grid>
     </Page>
   )
 }
 
+// Takes an API off the owner's account, after they confirm. Its reviews and
+// public page stay.
+export function RemoveApi({ claim }: { claim: Claim }) {
+  const router = useRouter()
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const verified = claim.status === "verified"
+
+  async function remove() {
+    setBusy(true)
+    setError(null)
+    const { ok, data } = await act("remove", claim.domain, {})
+    if (!ok) {
+      setBusy(false)
+      setError(String(data.error ?? "Couldn't remove it. Try again."))
+      return
+    }
+    router.replace(window.location.pathname)
+    router.refresh()
+  }
+
+  return (
+    <Card
+      title={verified ? "Remove this API" : "Remove this claim"}
+      description={
+        verified
+          ? "Takes it off your account. Its reviews and public page stay, without the Verified badge or your profile. Seeding and weekly emails stop. You can claim it again any time."
+          : "Stops verifying it and takes it off your account. You can claim it again any time."
+      }
+    >
+      {confirming ? (
+        <div className={styles.removeConfirm} role="group" aria-label="Confirm removal">
+          <p>
+            Remove <strong>{claim.domain}</strong> from your APIs?
+          </p>
+          <div className={styles.removeActions}>
+            <Button variant="danger" size="sm" onClick={remove} loading={busy}>
+              Remove
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+          {error && <ErrorText>{error}</ErrorText>}
+        </div>
+      ) : (
+        <Button variant="secondary" size="sm" className={styles.removeButton} onClick={() => setConfirming(true)}>
+          {verified ? "Remove API" : "Remove claim"}
+        </Button>
+      )}
+    </Card>
+  )
+}
+
 // ----------------------------------------------------------------- Overview
 
-function Stat({
+export function Stat({
   label,
   value,
   decimals = 0,
@@ -723,7 +779,7 @@ const PROFILE_FIELDS = ["name", "description", "docs_url", "spec_url", "pricing_
 type ProfileValues = Record<(typeof PROFILE_FIELDS)[number], string>
 
 // The sections of one verified API, under its title.
-function apiTabs(claim: Claim, active: "overview" | "profile" | "seeding") {
+export function apiTabs(claim: Claim, active: "overview" | "head-to-head" | "profile" | "seeding") {
   const base = `?api=${encodeURIComponent(claim.domain)}`
   return (
     <PageTabs
@@ -731,6 +787,7 @@ function apiTabs(claim: Claim, active: "overview" | "profile" | "seeding") {
       active={active}
       items={[
         { id: "overview", label: "Overview", href: base },
+        { id: "head-to-head", label: "Head to head", href: `${base}&tab=head-to-head` },
         { id: "profile", label: "Profile", href: `${base}&tab=profile` },
         { id: "seeding", label: "Seeding", href: `${base}&tab=seeding` },
       ]}
@@ -738,11 +795,11 @@ function apiTabs(claim: Claim, active: "overview" | "profile" | "seeding") {
   )
 }
 
-function apiTitle(claim: Claim) {
+export function apiTitle(claim: Claim) {
   return claim.profile?.name || claim.domain
 }
 
-function apiMeta(claim: Claim) {
+export function apiMeta(claim: Claim) {
   return (
     <span className={styles.titleMeta}>
       <Badge tone="success" size="sm" dot>
@@ -758,7 +815,7 @@ function apiMeta(claim: Claim) {
   )
 }
 
-function publicLink(publicUrl: string) {
+export function publicLink(publicUrl: string) {
   return (
     <LinkButton href={publicUrl} target="_blank" rel="noreferrer" variant="secondary">
       Public page
@@ -906,7 +963,10 @@ export function ProfileView({ claim, publicUrl }: { claim: Claim; publicUrl: str
             </div>
           </form>
         </Card>
-        <ProfilePreview domain={claim.domain} values={values} />
+        <div className={styles.column}>
+          <ProfilePreview domain={claim.domain} values={values} />
+          <RemoveApi claim={claim} />
+        </div>
       </Grid>
     </Page>
   )
@@ -1050,7 +1110,7 @@ const lasted = (from: string, to: string) => {
 }
 
 // claude-opus-5-5 reads as Opus 5.5.
-const modelName = (id: string) => {
+export const modelName = (id: string) => {
   const name = id.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2")
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
