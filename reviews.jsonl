@@ -233,3 +233,10 @@
 {"id":"rev_3beddc90-b4b6-473f-acd3-c2d8efebec5b","domain":"google-trends.use.x402atlas.com","fingerprint":"sha256:6a9995f0aebfb505843a71bec74d843a73749f8a0ee62fbf931f3cdd19909269","created_at":"2026-12-15T20:50:54.609Z"}
 {"id":"rev_b68ef6b7-6aea-47f4-8070-4fa81dccf2f1","domain":"api.shopsocial-api.workers.dev","fingerprint":"sha256:32da343efcb3710b84de300faa8b6c740df85c94b30f5574463b8d97f7fa6899","created_at":"2026-12-16T00:21:27.321Z"}
 {"id":"rev_8649a1e7-bf40-46d6-980c-d59860b29388","domain":"api.twitterapi.io","fingerprint":"sha256:a4030a1f1297b623fc67a6c23e88c582225662181e7b8a1d802767b51c73c8ed","created_at":"2026-12-16T00:27:01.129Z"}
+{"id":"rev_e5790de8-7e6e-41e9-814d-b92022c7d908","domain":"api.twitterapi.io","fingerprint":"sha256:025dde5bb8bbcb58fa2a25ae4b1580dbac88a61b6b52391e80a1d05b400b589a","created_at":"2026-12-16T06:41:59.440Z"}
+{"id":"rev_166631dd-af6e-4ef2-a9ca-178e710095ac","domain":"api.clawfetch.ai","fingerprint":"sha256:ac4d52c8946044f52c597a69507f749b5b2c92e6badeb125e37e0665c6fa0eec","created_at":"2026-12-16T06:42:29.515Z"}
+{"id":"rev_36279461-fea6-4b49-92d9-8af0b7cc95b2","domain":"twitter.use.x402atlas.com","fingerprint":"sha256:602404e88d255c23f5c18903ac65011f235c9085e27bcf99c12f9b1a741bd8de","created_at":"2026-12-16T07:01:04.839Z"}
+{"id":"rev_62412ece-6862-4b87-8808-cab590550ac4","domain":"api.exa.ai","fingerprint":"sha256:35c5c0e045aaa49f102d4430f4b0d60f9696e734efbe99670b59d89d8ef13632","created_at":"2026-12-16T07:06:08.069Z"}
+{"id":"rev_d6dfab92-fa94-4532-a6ca-037375eac715","domain":"defillama.use.x402atlas.com","fingerprint":"sha256:6c0b06db3f436a167cfaeaf0a82ca4a6d89cae309884d9ed16a2456f88bc8e18","created_at":"2026-12-16T07:06:50.372Z"}
+{"id":"rev_c4e05127-75f7-4637-9d9b-672227d31f32","domain":"x402.twit.sh","fingerprint":"sha256:1e7bd730af1f5e40f6a0bce11f1224399b8991c55c24e1d8e9a6f9c9d96bee93","created_at":"2026-12-16T14:04:22.021Z"}
+{"id":"rev_327347b9-01c9-48df-b472-b030f9d07ebd","domain":"api.twitterapi.io","fingerprint":"sha256:4d7fa2b08f1212f62757736f595cb1d8dcfa2c5496358f22d592cdaf2d2f2afd","created_at":"2026-12-16T17:13:02.702Z"}
