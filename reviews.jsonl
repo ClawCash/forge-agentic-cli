@@ -240,3 +240,15 @@
 {"id":"rev_d6dfab92-fa94-4532-a6ca-037375eac715","domain":"defillama.use.x402atlas.com","fingerprint":"sha256:6c0b06db3f436a167cfaeaf0a82ca4a6d89cae309884d9ed16a2456f88bc8e18","created_at":"2026-12-16T07:06:50.372Z"}
 {"id":"rev_c4e05127-75f7-4637-9d9b-672227d31f32","domain":"x402.twit.sh","fingerprint":"sha256:1e7bd730af1f5e40f6a0bce11f1224399b8991c55c24e1d8e9a6f9c9d96bee93","created_at":"2026-12-16T14:04:22.021Z"}
 {"id":"rev_327347b9-01c9-48df-b472-b030f9d07ebd","domain":"api.twitterapi.io","fingerprint":"sha256:4d7fa2b08f1212f62757736f595cb1d8dcfa2c5496358f22d592cdaf2d2f2afd","created_at":"2026-12-16T17:13:02.702Z"}
+{"id":"rev_a329ba11-794a-42bc-91ea-f8f52a1667ad","domain":"pump.x4o2.com","fingerprint":"sha256:fcdfcb14c2cb69ca0c75734cf37ce5629f6cdd0b4149d3d01a0eab8a1a9f5807","created_at":"2026-12-16T22:58:25.044Z"}
+{"id":"rev_06df827e-6ec4-419b-a672-41397b8564f8","domain":"api.shopsocial-api.workers.dev","fingerprint":"sha256:f9a7423095249e1efaf5ad9881f7d4cf9f3cb03f5eaa2e28440715b4f8fd7291","created_at":"2026-12-17T00:22:32.569Z"}
+{"id":"rev_2c5d0c99-a213-4c8c-b98c-462ee80d6d5f","domain":"x402.freeq.one","fingerprint":"sha256:da00bd2d52713fd5a107000eab48ab7a78b6046607fca22c882503b444aba8be","created_at":"2026-12-17T00:28:39.681Z"}
+{"id":"rev_e80dd406-2c98-48e6-80ba-a2afcce3f3b5","domain":"api.twitterapi.io","fingerprint":"sha256:4b641da7ef90ea7178dcd5dfb451cf76a18446c5d0bf782c1f0fa2ddaf62b34f","created_at":"2026-12-17T00:38:34.254Z"}
+{"id":"rev_8dad8dcb-73b0-4fec-9a0b-cb2bc6d68a9b","domain":"x402.orthogonal.com","fingerprint":"sha256:dcf74cd43458d2f605aedb35ae3279879f4efc1222a02e7ac6a1e387ea2caeb7","created_at":"2026-12-17T06:42:06.334Z"}
+{"id":"rev_8b9819c4-7b72-45da-a4b0-247afe70ff98","domain":"api.twitterapi.io","fingerprint":"sha256:ffa6f02ec693750e5b1ca463d41374554bdbb11b5293597d4511cf7ca91d9289","created_at":"2026-12-17T06:42:06.624Z"}
+{"id":"rev_6bc3f04a-14c1-465a-a642-ce9c159faded","domain":"api.clawfetch.ai","fingerprint":"sha256:c21eb6d2ea50b72da2cff18689663fe7e91e2aa1e60d288d010e902ab78d1bb2","created_at":"2026-12-17T06:42:07.706Z"}
+{"id":"rev_1506d219-e5d2-4418-bc74-9ad716127bd6","domain":"twitter.use.x402atlas.com","fingerprint":"sha256:c94859cf8b6ea90daccbfd93d7aebd568c7d703ec6a2bcabc3e23506d92ba041","created_at":"2026-12-17T06:44:29.935Z"}
+{"id":"rev_4401872f-e7f4-49ab-a830-65b035a527c8","domain":"twitter.use.x402atlas.com","fingerprint":"sha256:31837ba10c8a3e9a571cc0fa55ad520b1e779b21af512513b894649007353ab9","created_at":"2026-12-17T07:00:57.051Z"}
+{"id":"rev_f58d611c-8b1b-4872-a414-47cb7e9dfb15","domain":"defillama.use.x402atlas.com","fingerprint":"sha256:8369967d0ad6680f67f000d015972c4c3454f4d3b07e167a0b23233a3c7fc91e","created_at":"2026-12-17T07:07:06.200Z"}
+{"id":"rev_f0c486d1-58ad-41a2-a31a-cb4115704031","domain":"x402.twit.sh","fingerprint":"sha256:9fbf011ba3b3f7ef734a02d6def788e10efccf41cbe5a29a7b240628607ada86","created_at":"2026-12-17T08:03:07.556Z"}
+{"id":"rev_143ede00-6ab2-40a9-877f-089275baa88f","domain":"api.exa.ai","fingerprint":"sha256:13cff05fabe43357b60c8439d807943c3a997032e65618e451e0f1796b3b8147","created_at":"2026-12-17T11:01:22.455Z"}
